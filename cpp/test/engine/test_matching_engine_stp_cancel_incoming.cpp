@@ -1026,7 +1026,7 @@ TEST_F(MatchingEngineCancelIncomingSTPTest, Submit_MarketSellReachesSelfBuysAtTw
 }
 
 // =====================================================================
-// Book counters after a self-trade
+// Cancel count after a self-trade
 // =====================================================================
 
 TEST_F(MatchingEngineCancelIncomingSTPTest, Submit_BuyAgainstRestingSelfSell_CancelCountStaysZero) {
@@ -1049,6 +1049,80 @@ TEST_F(MatchingEngineCancelIncomingSTPTest, Submit_SellAgainstRestingSelfBuy_Can
     engine.submit(incomingSelfSellRequest);
 
     EXPECT_EQ(orderBook.getOrderCancellationCount(), static_cast<Count>(0));
+}
+
+TEST_F(MatchingEngineCancelIncomingSTPTest, Submit_MarketBuyAgainstRestingSelfSell_CancelCountStaysZero) {
+    OwnerID sameOwnerID = 1;
+    NewOrderRequest restingSelfSellRequest = newOrderRequestHelper(1, sameOwnerID, 100, 10, Side::Sell, OrderType::Limit, 1000);
+    NewOrderRequest incomingSelfBuyRequest = newOrderRequestHelper(2, sameOwnerID, 0, 10, Side::Buy, OrderType::Market, 1001);
+    engine.submit(restingSelfSellRequest);
+
+    engine.submit(incomingSelfBuyRequest);
+
+    EXPECT_EQ(orderBook.getOrderCancellationCount(), static_cast<Count>(0));
+}
+
+TEST_F(MatchingEngineCancelIncomingSTPTest, Submit_MarketSellAgainstRestingSelfBuy_CancelCountStaysZero) {
+    OwnerID sameOwnerID = 1;
+    NewOrderRequest restingSelfBuyRequest = newOrderRequestHelper(1, sameOwnerID, 100, 10, Side::Buy, OrderType::Limit, 1000);
+    NewOrderRequest incomingSelfSellRequest = newOrderRequestHelper(2, sameOwnerID, 0, 10, Side::Sell, OrderType::Market, 1001);
+    engine.submit(restingSelfBuyRequest);
+
+    engine.submit(incomingSelfSellRequest);
+
+    EXPECT_EQ(orderBook.getOrderCancellationCount(), static_cast<Count>(0));
+}
+
+// =====================================================================
+// Trade count and volume after a self-trade
+// =====================================================================
+
+TEST_F(MatchingEngineCancelIncomingSTPTest, Submit_BuyAgainstRestingSelfSell_TradeCountAndVolumeStayZero) {
+    OwnerID sameOwnerID = 1;
+    NewOrderRequest restingSelfSellRequest = newOrderRequestHelper(1, sameOwnerID, 100, 10, Side::Sell, OrderType::Limit, 1000);
+    NewOrderRequest incomingSelfBuyRequest = newOrderRequestHelper(2, sameOwnerID, 100, 10, Side::Buy, OrderType::Limit, 1001);
+    engine.submit(restingSelfSellRequest);
+
+    engine.submit(incomingSelfBuyRequest);
+
+    EXPECT_EQ(orderBook.getTradeExecutionCount(), static_cast<Count>(0));
+    EXPECT_EQ(orderBook.getTotalVolumeTraded(), static_cast<AggregateQuantity>(0));
+}
+
+TEST_F(MatchingEngineCancelIncomingSTPTest, Submit_SellAgainstRestingSelfBuy_TradeCountAndVolumeStayZero) {
+    OwnerID sameOwnerID = 1;
+    NewOrderRequest restingSelfBuyRequest = newOrderRequestHelper(1, sameOwnerID, 100, 10, Side::Buy, OrderType::Limit, 1000);
+    NewOrderRequest incomingSelfSellRequest = newOrderRequestHelper(2, sameOwnerID, 100, 10, Side::Sell, OrderType::Limit, 1001);
+    engine.submit(restingSelfBuyRequest);
+
+    engine.submit(incomingSelfSellRequest);
+
+    EXPECT_EQ(orderBook.getTradeExecutionCount(), static_cast<Count>(0));
+    EXPECT_EQ(orderBook.getTotalVolumeTraded(), static_cast<AggregateQuantity>(0));
+}
+
+TEST_F(MatchingEngineCancelIncomingSTPTest, Submit_MarketBuyAgainstRestingSelfSell_TradeCountAndVolumeStayZero) {
+    OwnerID sameOwnerID = 1;
+    NewOrderRequest restingSelfSellRequest = newOrderRequestHelper(1, sameOwnerID, 100, 10, Side::Sell, OrderType::Limit, 1000);
+    NewOrderRequest incomingSelfBuyRequest = newOrderRequestHelper(2, sameOwnerID, 0, 10, Side::Buy, OrderType::Market, 1001);
+    engine.submit(restingSelfSellRequest);
+
+    engine.submit(incomingSelfBuyRequest);
+
+    EXPECT_EQ(orderBook.getTradeExecutionCount(), static_cast<Count>(0));
+    EXPECT_EQ(orderBook.getTotalVolumeTraded(), static_cast<AggregateQuantity>(0));
+}
+
+TEST_F(MatchingEngineCancelIncomingSTPTest, Submit_MarketSellAgainstRestingSelfBuy_TradeCountAndVolumeStayZero) {
+    OwnerID sameOwnerID = 1;
+    NewOrderRequest restingSelfBuyRequest = newOrderRequestHelper(1, sameOwnerID, 100, 10, Side::Buy, OrderType::Limit, 1000);
+    NewOrderRequest incomingSelfSellRequest = newOrderRequestHelper(2, sameOwnerID, 0, 10, Side::Sell, OrderType::Market, 1001);
+    engine.submit(restingSelfBuyRequest);
+
+    engine.submit(incomingSelfSellRequest);
+
+    EXPECT_EQ(orderBook.getTradeExecutionCount(), static_cast<Count>(0));
+    EXPECT_EQ(orderBook.getTotalVolumeTraded(), static_cast<AggregateQuantity>(0));
 }
 
 TEST_F(MatchingEngineCancelIncomingSTPTest, Submit_BuyPartlyFillsAgainstOtherSellThenReachesSelfSell_CountsOnlyTheFillWithTheOtherSell) {
@@ -1079,28 +1153,6 @@ TEST_F(MatchingEngineCancelIncomingSTPTest, Submit_SellPartlyFillsAgainstOtherBu
 
     EXPECT_EQ(orderBook.getTradeExecutionCount(), static_cast<Count>(1));
     EXPECT_EQ(orderBook.getTotalVolumeTraded(), static_cast<AggregateQuantity>(5));
-}
-
-TEST_F(MatchingEngineCancelIncomingSTPTest, Submit_MarketBuyAgainstRestingSelfSell_CancelCountStaysZero) {
-    OwnerID sameOwnerID = 1;
-    NewOrderRequest restingSelfSellRequest = newOrderRequestHelper(1, sameOwnerID, 100, 10, Side::Sell, OrderType::Limit, 1000);
-    NewOrderRequest incomingSelfBuyRequest = newOrderRequestHelper(2, sameOwnerID, 0, 10, Side::Buy, OrderType::Market, 1001);
-    engine.submit(restingSelfSellRequest);
-
-    engine.submit(incomingSelfBuyRequest);
-
-    EXPECT_EQ(orderBook.getOrderCancellationCount(), static_cast<Count>(0));
-}
-
-TEST_F(MatchingEngineCancelIncomingSTPTest, Submit_MarketSellAgainstRestingSelfBuy_CancelCountStaysZero) {
-    OwnerID sameOwnerID = 1;
-    NewOrderRequest restingSelfBuyRequest = newOrderRequestHelper(1, sameOwnerID, 100, 10, Side::Buy, OrderType::Limit, 1000);
-    NewOrderRequest incomingSelfSellRequest = newOrderRequestHelper(2, sameOwnerID, 0, 10, Side::Sell, OrderType::Market, 1001);
-    engine.submit(restingSelfBuyRequest);
-
-    engine.submit(incomingSelfSellRequest);
-
-    EXPECT_EQ(orderBook.getOrderCancellationCount(), static_cast<Count>(0));
 }
 
 TEST_F(MatchingEngineCancelIncomingSTPTest, Submit_MarketBuyPartlyFillsAgainstOtherSellThenReachesSelfSell_CountsOnlyTheFillWithTheOtherSell) {
