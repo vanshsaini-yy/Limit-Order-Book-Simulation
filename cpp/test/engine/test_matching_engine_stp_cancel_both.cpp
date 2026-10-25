@@ -1,202 +1,1134 @@
 #include <gtest/gtest.h>
-#include <memory>
 #include "engine/matching_engine.hpp"
+#include "support/new_order.hpp"
 
 class MatchingEngineCancelBothSTPTest : public ::testing::Test {
 protected:
     LimitOrderBook orderBook;
     CancelBothSTP cancelBothPolicy;
-    MatchingEngine engineCancelBoth{&orderBook, &cancelBothPolicy};
+    MatchingEngine engine{&orderBook, &cancelBothPolicy};
 };
 
-TEST_F(MatchingEngineCancelBothSTPTest, MatchOrder_SelfOrderOnSameSideAtSamePrice_DoesNotCancelAndBothRemainPending) {
-    OrderPtr restingSelf = std::make_shared<Order>(1, 1, 100, 10, Side::Buy, OrderType::Limit, 1622547800);
-    OrderPtr incomingSelf = std::make_shared<Order>(2, 1, 100, 10, Side::Buy, OrderType::Limit, 1622547801);
+// =====================================================================
+// Same-owner orders that are not a self-trade
+// =====================================================================
 
-    engineCancelBoth.matchOrder(restingSelf);
-    RejectionReason result = engineCancelBoth.matchOrder(incomingSelf);
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_SameOwnerBuyAtSamePriceAsRestingBuy_BothStayPending) {
+    OwnerID sameOwnerID = 1;
+    OrderID restingSelfID = 1;
+    OrderID incomingSelfID = 2;
+    NewOrderRequest restingSelfRequest = newOrderRequestHelper(restingSelfID, sameOwnerID, 100, 10, Side::Buy, OrderType::Limit, 1000);
+    NewOrderRequest incomingSelfRequest = newOrderRequestHelper(incomingSelfID, sameOwnerID, 100, 10, Side::Buy, OrderType::Limit, 1001);
+    OrderPtr restingSelf = engine.submit(restingSelfRequest).order;
 
-    EXPECT_EQ(result, RejectionReason::None);
+    SubmitResult result = engine.submit(incomingSelfRequest);
+
+    EXPECT_EQ(result.reason, RejectionReason::None);
     EXPECT_EQ(restingSelf->getStatus(), OrderStatus::Pending);
     EXPECT_EQ(restingSelf->getQty(), static_cast<Quantity>(10));
-    EXPECT_EQ(incomingSelf->getStatus(), OrderStatus::Pending);
-    EXPECT_EQ(incomingSelf->getQty(), static_cast<Quantity>(10));
+    EXPECT_TRUE(orderBook.doesOrderExist(restingSelfID));
+    EXPECT_EQ(result.order->getStatus(), OrderStatus::Pending);
+    EXPECT_EQ(result.order->getQty(), static_cast<Quantity>(10));
+    EXPECT_TRUE(orderBook.doesOrderExist(incomingSelfID));
 }
 
-TEST_F(MatchingEngineCancelBothSTPTest, MatchOrder_SelfOrderOnSameSideAtDifferentPrice_DoesNotCancelAndBothRemainPending) {
-    OrderPtr restingSelf = std::make_shared<Order>(1, 1, 100, 10, Side::Buy, OrderType::Limit, 1622547800);
-    OrderPtr incomingSelf = std::make_shared<Order>(2, 1, 101, 10, Side::Buy, OrderType::Limit, 1622547801);
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_SameOwnerSellAtSamePriceAsRestingSell_BothStayPending) {
+    OwnerID sameOwnerID = 1;
+    OrderID restingSelfID = 1;
+    OrderID incomingSelfID = 2;
+    NewOrderRequest restingSelfRequest = newOrderRequestHelper(restingSelfID, sameOwnerID, 100, 10, Side::Sell, OrderType::Limit, 1000);
+    NewOrderRequest incomingSelfRequest = newOrderRequestHelper(incomingSelfID, sameOwnerID, 100, 10, Side::Sell, OrderType::Limit, 1001);
+    OrderPtr restingSelf = engine.submit(restingSelfRequest).order;
 
-    engineCancelBoth.matchOrder(restingSelf);
-    RejectionReason result = engineCancelBoth.matchOrder(incomingSelf);
+    SubmitResult result = engine.submit(incomingSelfRequest);
 
-    EXPECT_EQ(result, RejectionReason::None);
+    EXPECT_EQ(result.reason, RejectionReason::None);
     EXPECT_EQ(restingSelf->getStatus(), OrderStatus::Pending);
     EXPECT_EQ(restingSelf->getQty(), static_cast<Quantity>(10));
-    EXPECT_EQ(incomingSelf->getStatus(), OrderStatus::Pending);
-    EXPECT_EQ(incomingSelf->getQty(), static_cast<Quantity>(10));
+    EXPECT_TRUE(orderBook.doesOrderExist(restingSelfID));
+    EXPECT_EQ(result.order->getStatus(), OrderStatus::Pending);
+    EXPECT_EQ(result.order->getQty(), static_cast<Quantity>(10));
+    EXPECT_TRUE(orderBook.doesOrderExist(incomingSelfID));
 }
 
-TEST_F(MatchingEngineCancelBothSTPTest, MatchOrder_IncomingLimitOrderSelfTrades_CancelsBothOrders) {
-    OrderPtr restingSelf = std::make_shared<Order>(1, 1, 100, 10, Side::Sell, OrderType::Limit, 1622547800);
-    OrderPtr incomingSelf = std::make_shared<Order>(2, 1, 100, 10, Side::Buy, OrderType::Limit, 1622547801);
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_SameOwnerBuyAtDifferentPriceFromRestingBuy_BothStayPending) {
+    OwnerID sameOwnerID = 1;
+    OrderID restingSelfID = 1;
+    OrderID incomingSelfID = 2;
+    NewOrderRequest restingSelfRequest = newOrderRequestHelper(restingSelfID, sameOwnerID, 100, 10, Side::Buy, OrderType::Limit, 1000);
+    NewOrderRequest incomingSelfRequest = newOrderRequestHelper(incomingSelfID, sameOwnerID, 101, 10, Side::Buy, OrderType::Limit, 1001);
+    OrderPtr restingSelf = engine.submit(restingSelfRequest).order;
 
-    engineCancelBoth.matchOrder(restingSelf);
-    RejectionReason result = engineCancelBoth.matchOrder(incomingSelf);
+    SubmitResult result = engine.submit(incomingSelfRequest);
 
-    EXPECT_EQ(result, RejectionReason::SelfTradePrevention);
-    EXPECT_EQ(incomingSelf->getStatus(), OrderStatus::Cancelled);
-    EXPECT_EQ(incomingSelf->getQty(), static_cast<Quantity>(10));
-    EXPECT_EQ(restingSelf->getStatus(), OrderStatus::Cancelled);
-    EXPECT_EQ(restingSelf->getQty(), static_cast<Quantity>(10));
-}
-
-TEST_F(MatchingEngineCancelBothSTPTest, MatchOrder_IncomingLimitOrderFullyExecutesAgainstOtherOrderBeforeReachingSelfOrder_LeavesSelfOrderUntouched) {
-    OrderPtr restingOther = std::make_shared<Order>(1, 2, 100, 10, Side::Sell, OrderType::Limit, 1622547800);
-    OrderPtr restingSelf = std::make_shared<Order>(2, 1, 100, 10, Side::Sell, OrderType::Limit, 1622547801);
-    OrderPtr incomingSelf = std::make_shared<Order>(3, 1, 100, 10, Side::Buy, OrderType::Limit, 1622547802);
-
-    engineCancelBoth.matchOrder(restingOther);
-    engineCancelBoth.matchOrder(restingSelf);
-    RejectionReason result = engineCancelBoth.matchOrder(incomingSelf);
-
-    EXPECT_EQ(result, RejectionReason::None);
+    EXPECT_EQ(result.reason, RejectionReason::None);
     EXPECT_EQ(restingSelf->getStatus(), OrderStatus::Pending);
     EXPECT_EQ(restingSelf->getQty(), static_cast<Quantity>(10));
-    EXPECT_EQ(incomingSelf->getStatus(), OrderStatus::Executed);
-    EXPECT_EQ(incomingSelf->getQty(), static_cast<Quantity>(0));
+    EXPECT_TRUE(orderBook.doesOrderExist(restingSelfID));
+    EXPECT_EQ(result.order->getStatus(), OrderStatus::Pending);
+    EXPECT_EQ(result.order->getQty(), static_cast<Quantity>(10));
+    EXPECT_TRUE(orderBook.doesOrderExist(incomingSelfID));
 }
 
-TEST_F(MatchingEngineCancelBothSTPTest, MatchOrder_IncomingLimitOrderSelfTradesAfterPartialFillAgainstOtherOrder_CancelsBothAndStopsIncoming) {
-    OrderPtr restingOther = std::make_shared<Order>(1, 2, 100, 5, Side::Sell, OrderType::Limit, 1622547800);
-    OrderPtr restingSelf = std::make_shared<Order>(2, 1, 100, 10, Side::Sell, OrderType::Limit, 1622547801);
-    OrderPtr incomingSelf = std::make_shared<Order>(3, 1, 100, 10, Side::Buy, OrderType::Limit, 1622547802);
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_SameOwnerSellAtDifferentPriceFromRestingSell_BothStayPending) {
+    OwnerID sameOwnerID = 1;
+    OrderID restingSelfID = 1;
+    OrderID incomingSelfID = 2;
+    NewOrderRequest restingSelfRequest = newOrderRequestHelper(restingSelfID, sameOwnerID, 100, 10, Side::Sell, OrderType::Limit, 1000);
+    NewOrderRequest incomingSelfRequest = newOrderRequestHelper(incomingSelfID, sameOwnerID, 99, 10, Side::Sell, OrderType::Limit, 1001);
+    OrderPtr restingSelf = engine.submit(restingSelfRequest).order;
 
-    engineCancelBoth.matchOrder(restingOther);
-    engineCancelBoth.matchOrder(restingSelf);
-    RejectionReason result = engineCancelBoth.matchOrder(incomingSelf);
+    SubmitResult result = engine.submit(incomingSelfRequest);
 
-    EXPECT_EQ(result, RejectionReason::SelfTradePrevention);
-    EXPECT_EQ(restingSelf->getStatus(), OrderStatus::Cancelled);
-    EXPECT_EQ(restingSelf->getQty(), static_cast<Quantity>(10));
-    EXPECT_EQ(incomingSelf->getStatus(), OrderStatus::CancelledAfterPartialExecution);
-    EXPECT_EQ(incomingSelf->getQty(), static_cast<Quantity>(5));
-}
-
-TEST_F(MatchingEngineCancelBothSTPTest, MatchOrder_IncomingLimitOrderSelfTradesWithMultipleRestingSelfOrders_CancelsBothAndLeavesSecondSelfOrderUntouched) {
-    OrderPtr restingSelf1 = std::make_shared<Order>(1, 1, 100, 10, Side::Sell, OrderType::Limit, 1622547800);
-    OrderPtr restingSelf2 = std::make_shared<Order>(2, 1, 100, 10, Side::Sell, OrderType::Limit, 1622547801);
-    OrderPtr incomingSelf = std::make_shared<Order>(3, 1, 100, 10, Side::Buy, OrderType::Limit, 1622547802);
-
-    engineCancelBoth.matchOrder(restingSelf1);
-    engineCancelBoth.matchOrder(restingSelf2);
-    RejectionReason result = engineCancelBoth.matchOrder(incomingSelf);
-
-    EXPECT_EQ(result, RejectionReason::SelfTradePrevention);
-    EXPECT_EQ(restingSelf1->getStatus(), OrderStatus::Cancelled);
-    EXPECT_EQ(restingSelf1->getQty(), static_cast<Quantity>(10));
-    EXPECT_EQ(restingSelf2->getStatus(), OrderStatus::Pending);
-    EXPECT_EQ(restingSelf2->getQty(), static_cast<Quantity>(10));
-    EXPECT_EQ(incomingSelf->getStatus(), OrderStatus::Cancelled);
-    EXPECT_EQ(incomingSelf->getQty(), static_cast<Quantity>(10));
-}
-
-TEST_F(MatchingEngineCancelBothSTPTest, MatchOrder_IncomingLimitOrderSelfTradesWithSelfOrderQueuedBeforeOtherOrder_CancelsBothAndLeavesOtherOrderUntouched) {
-    OrderPtr restingSelf = std::make_shared<Order>(1, 1, 100, 10, Side::Sell, OrderType::Limit, 1622547800);
-    OrderPtr restingOther = std::make_shared<Order>(2, 2, 100, 10, Side::Sell, OrderType::Limit, 1622547801);
-    OrderPtr incomingSelf = std::make_shared<Order>(3, 1, 100, 10, Side::Buy, OrderType::Limit, 1622547802);
-
-    engineCancelBoth.matchOrder(restingSelf);
-    engineCancelBoth.matchOrder(restingOther);
-    RejectionReason result = engineCancelBoth.matchOrder(incomingSelf);
-
-    EXPECT_EQ(result, RejectionReason::SelfTradePrevention);
-    EXPECT_EQ(restingSelf->getStatus(), OrderStatus::Cancelled);
-    EXPECT_EQ(restingSelf->getQty(), static_cast<Quantity>(10));
-    EXPECT_EQ(restingOther->getStatus(), OrderStatus::Pending);
-    EXPECT_EQ(restingOther->getQty(), static_cast<Quantity>(10));
-    EXPECT_EQ(incomingSelf->getStatus(), OrderStatus::Cancelled);
-    EXPECT_EQ(incomingSelf->getQty(), static_cast<Quantity>(10));
-}
-
-TEST_F(MatchingEngineCancelBothSTPTest, MatchOrder_IncomingMarketOrderSelfTrades_CancelsBothOrders) {
-    OrderPtr restingSelf = std::make_shared<Order>(1, 1, 100, 10, Side::Sell, OrderType::Limit, 1622547800);
-    OrderPtr incomingSelf = std::make_shared<Order>(2, 1, 0, 10, Side::Buy, OrderType::Market, 1622547801);
-
-    engineCancelBoth.matchOrder(restingSelf);
-    RejectionReason result = engineCancelBoth.matchOrder(incomingSelf);
-
-    EXPECT_EQ(result, RejectionReason::SelfTradePrevention);
-    EXPECT_EQ(incomingSelf->getStatus(), OrderStatus::Cancelled);
-    EXPECT_EQ(incomingSelf->getQty(), static_cast<Quantity>(10));
-    EXPECT_EQ(restingSelf->getStatus(), OrderStatus::Cancelled);
-    EXPECT_EQ(restingSelf->getQty(), static_cast<Quantity>(10));
-}
-
-TEST_F(MatchingEngineCancelBothSTPTest, MatchOrder_IncomingMarketOrderFullyExecutesAgainstOtherOrderBeforeReachingSelfOrder_LeavesSelfOrderUntouched) {
-    OrderPtr restingOther = std::make_shared<Order>(1, 2, 100, 10, Side::Sell, OrderType::Limit, 1622547800);
-    OrderPtr restingSelf = std::make_shared<Order>(2, 1, 100, 10, Side::Sell, OrderType::Limit, 1622547801);
-    OrderPtr incomingSelf = std::make_shared<Order>(3, 1, 0, 10, Side::Buy, OrderType::Market, 1622547802);
-
-    engineCancelBoth.matchOrder(restingOther);
-    engineCancelBoth.matchOrder(restingSelf);
-    RejectionReason result = engineCancelBoth.matchOrder(incomingSelf);
-
-    EXPECT_EQ(result, RejectionReason::None);
+    EXPECT_EQ(result.reason, RejectionReason::None);
     EXPECT_EQ(restingSelf->getStatus(), OrderStatus::Pending);
     EXPECT_EQ(restingSelf->getQty(), static_cast<Quantity>(10));
-    EXPECT_EQ(incomingSelf->getStatus(), OrderStatus::Executed);
-    EXPECT_EQ(incomingSelf->getQty(), static_cast<Quantity>(0));
+    EXPECT_TRUE(orderBook.doesOrderExist(restingSelfID));
+    EXPECT_EQ(result.order->getStatus(), OrderStatus::Pending);
+    EXPECT_EQ(result.order->getQty(), static_cast<Quantity>(10));
+    EXPECT_TRUE(orderBook.doesOrderExist(incomingSelfID));
 }
 
-TEST_F(MatchingEngineCancelBothSTPTest, MatchOrder_IncomingMarketOrderSelfTradesAfterPartialFillAgainstOtherOrder_CancelsBothAndStopsIncoming) {
-    OrderPtr restingOther = std::make_shared<Order>(1, 2, 100, 5, Side::Sell, OrderType::Limit, 1622547800);
-    OrderPtr restingSelf = std::make_shared<Order>(2, 1, 100, 10, Side::Sell, OrderType::Limit, 1622547801);
-    OrderPtr incomingSelf = std::make_shared<Order>(3, 1, 0, 10, Side::Buy, OrderType::Market, 1622547802);
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_SameOwnerBuyBelowRestingSell_BothStayPending) {
+    OwnerID sameOwnerID = 1;
+    OrderID restingSelfSellID = 1;
+    OrderID incomingSelfBuyID = 2;
+    NewOrderRequest restingSelfSellRequest = newOrderRequestHelper(restingSelfSellID, sameOwnerID, 101, 10, Side::Sell, OrderType::Limit, 1000);
+    NewOrderRequest incomingSelfBuyRequest = newOrderRequestHelper(incomingSelfBuyID, sameOwnerID, 99, 10, Side::Buy, OrderType::Limit, 1001);
+    OrderPtr restingSelfSell = engine.submit(restingSelfSellRequest).order;
 
-    engineCancelBoth.matchOrder(restingOther);
-    engineCancelBoth.matchOrder(restingSelf);
-    RejectionReason result = engineCancelBoth.matchOrder(incomingSelf);
+    SubmitResult result = engine.submit(incomingSelfBuyRequest);
 
-    EXPECT_EQ(result, RejectionReason::SelfTradePrevention);
-    EXPECT_EQ(restingSelf->getStatus(), OrderStatus::Cancelled);
-    EXPECT_EQ(restingSelf->getQty(), static_cast<Quantity>(10));
-    EXPECT_EQ(incomingSelf->getStatus(), OrderStatus::CancelledAfterPartialExecution);
-    EXPECT_EQ(incomingSelf->getQty(), static_cast<Quantity>(5));
+    EXPECT_EQ(result.reason, RejectionReason::None);
+    EXPECT_EQ(restingSelfSell->getStatus(), OrderStatus::Pending);
+    EXPECT_EQ(restingSelfSell->getQty(), static_cast<Quantity>(10));
+    EXPECT_TRUE(orderBook.doesOrderExist(restingSelfSellID));
+    EXPECT_EQ(result.order->getStatus(), OrderStatus::Pending);
+    EXPECT_EQ(result.order->getQty(), static_cast<Quantity>(10));
+    EXPECT_TRUE(orderBook.doesOrderExist(incomingSelfBuyID));
 }
 
-TEST_F(MatchingEngineCancelBothSTPTest, MatchOrder_IncomingMarketOrderSelfTradesWithMultipleRestingSelfOrders_CancelsBothAndLeavesSecondSelfOrderUntouched) {
-    OrderPtr restingSelf1 = std::make_shared<Order>(1, 1, 100, 10, Side::Sell, OrderType::Limit, 1622547800);
-    OrderPtr restingSelf2 = std::make_shared<Order>(2, 1, 100, 10, Side::Sell, OrderType::Limit, 1622547801);
-    OrderPtr incomingSelf = std::make_shared<Order>(3, 1, 0, 10, Side::Buy, OrderType::Market, 1622547802);
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_SameOwnerSellAboveRestingBuy_BothStayPending) {
+    OwnerID sameOwnerID = 1;
+    OrderID restingSelfBuyID = 1;
+    OrderID incomingSelfSellID = 2;
+    NewOrderRequest restingSelfBuyRequest = newOrderRequestHelper(restingSelfBuyID, sameOwnerID, 99, 10, Side::Buy, OrderType::Limit, 1000);
+    NewOrderRequest incomingSelfSellRequest = newOrderRequestHelper(incomingSelfSellID, sameOwnerID, 101, 10, Side::Sell, OrderType::Limit, 1001);
+    OrderPtr restingSelfBuy = engine.submit(restingSelfBuyRequest).order;
 
-    engineCancelBoth.matchOrder(restingSelf1);
-    engineCancelBoth.matchOrder(restingSelf2);
-    RejectionReason result = engineCancelBoth.matchOrder(incomingSelf);
+    SubmitResult result = engine.submit(incomingSelfSellRequest);
 
-    EXPECT_EQ(result, RejectionReason::SelfTradePrevention);
-    EXPECT_EQ(restingSelf1->getStatus(), OrderStatus::Cancelled);
-    EXPECT_EQ(restingSelf1->getQty(), static_cast<Quantity>(10));
-    EXPECT_EQ(restingSelf2->getStatus(), OrderStatus::Pending);
-    EXPECT_EQ(restingSelf2->getQty(), static_cast<Quantity>(10));
-    EXPECT_EQ(incomingSelf->getStatus(), OrderStatus::Cancelled);
-    EXPECT_EQ(incomingSelf->getQty(), static_cast<Quantity>(10));
+    EXPECT_EQ(result.reason, RejectionReason::None);
+    EXPECT_EQ(restingSelfBuy->getStatus(), OrderStatus::Pending);
+    EXPECT_EQ(restingSelfBuy->getQty(), static_cast<Quantity>(10));
+    EXPECT_TRUE(orderBook.doesOrderExist(restingSelfBuyID));
+    EXPECT_EQ(result.order->getStatus(), OrderStatus::Pending);
+    EXPECT_EQ(result.order->getQty(), static_cast<Quantity>(10));
+    EXPECT_TRUE(orderBook.doesOrderExist(incomingSelfSellID));
 }
 
-TEST_F(MatchingEngineCancelBothSTPTest, MatchOrder_IncomingMarketOrderSelfTradesWithSelfOrderQueuedBeforeOtherOrder_CancelsBothAndLeavesOtherOrderUntouched) {
-    OrderPtr restingSelf = std::make_shared<Order>(1, 1, 100, 10, Side::Sell, OrderType::Limit, 1622547800);
-    OrderPtr restingOther = std::make_shared<Order>(2, 2, 100, 10, Side::Sell, OrderType::Limit, 1622547801);
-    OrderPtr incomingSelf = std::make_shared<Order>(3, 1, 0, 10, Side::Buy, OrderType::Market, 1622547802);
+// =====================================================================
+// Limit order self-trade
+// =====================================================================
 
-    engineCancelBoth.matchOrder(restingSelf);
-    engineCancelBoth.matchOrder(restingOther);
-    RejectionReason result = engineCancelBoth.matchOrder(incomingSelf);
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_BuyAgainstRestingSelfSell_CancelsBothOrders) {
+    OwnerID sameOwnerID = 1;
+    OrderID restingSelfSellID = 1;
+    OrderID incomingSelfBuyID = 2;
+    NewOrderRequest restingSelfSellRequest = newOrderRequestHelper(restingSelfSellID, sameOwnerID, 100, 10, Side::Sell, OrderType::Limit, 1000);
+    NewOrderRequest incomingSelfBuyRequest = newOrderRequestHelper(incomingSelfBuyID, sameOwnerID, 100, 10, Side::Buy, OrderType::Limit, 1001);
+    OrderPtr restingSelfSell = engine.submit(restingSelfSellRequest).order;
 
-    EXPECT_EQ(result, RejectionReason::SelfTradePrevention);
-    EXPECT_EQ(restingSelf->getStatus(), OrderStatus::Cancelled);
-    EXPECT_EQ(restingSelf->getQty(), static_cast<Quantity>(10));
-    EXPECT_EQ(restingOther->getStatus(), OrderStatus::Pending);
-    EXPECT_EQ(restingOther->getQty(), static_cast<Quantity>(10));
-    EXPECT_EQ(incomingSelf->getStatus(), OrderStatus::Cancelled);
-    EXPECT_EQ(incomingSelf->getQty(), static_cast<Quantity>(10));
+    SubmitResult result = engine.submit(incomingSelfBuyRequest);
+
+    OrderPtr incomingSelfBuy = result.order;
+    EXPECT_EQ(result.reason, RejectionReason::SelfTradePrevention);
+    EXPECT_EQ(incomingSelfBuy->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(incomingSelfBuy->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(incomingSelfBuyID));
+    EXPECT_EQ(restingSelfSell->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(restingSelfSell->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(restingSelfSellID));
+}
+
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_SellAgainstRestingSelfBuy_CancelsBothOrders) {
+    OwnerID sameOwnerID = 1;
+    OrderID restingSelfBuyID = 1;
+    OrderID incomingSelfSellID = 2;
+    NewOrderRequest restingSelfBuyRequest = newOrderRequestHelper(restingSelfBuyID, sameOwnerID, 100, 10, Side::Buy, OrderType::Limit, 1000);
+    NewOrderRequest incomingSelfSellRequest = newOrderRequestHelper(incomingSelfSellID, sameOwnerID, 100, 10, Side::Sell, OrderType::Limit, 1001);
+    OrderPtr restingSelfBuy = engine.submit(restingSelfBuyRequest).order;
+
+    SubmitResult result = engine.submit(incomingSelfSellRequest);
+
+    OrderPtr incomingSelfSell = result.order;
+    EXPECT_EQ(result.reason, RejectionReason::SelfTradePrevention);
+    EXPECT_EQ(incomingSelfSell->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(incomingSelfSell->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(incomingSelfSellID));
+    EXPECT_EQ(restingSelfBuy->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(restingSelfBuy->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(restingSelfBuyID));
+}
+
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_BuyFullyFillsAgainstOtherSellBeforeReachingSelfSell_LeavesSelfSellUntouched) {
+    OwnerID sameOwnerID = 1;
+    OwnerID otherOwnerID = 2;
+    OrderID restingOtherSellID = 1;
+    OrderID restingSelfSellID = 2;
+    OrderID incomingSelfBuyID = 3;
+    NewOrderRequest restingOtherSellRequest = newOrderRequestHelper(restingOtherSellID, otherOwnerID, 100, 10, Side::Sell, OrderType::Limit, 1000);
+    NewOrderRequest restingSelfSellRequest = newOrderRequestHelper(restingSelfSellID, sameOwnerID, 100, 10, Side::Sell, OrderType::Limit, 1001);
+    NewOrderRequest incomingSelfBuyRequest = newOrderRequestHelper(incomingSelfBuyID, sameOwnerID, 100, 10, Side::Buy, OrderType::Limit, 1002);
+    OrderPtr restingOtherSell = engine.submit(restingOtherSellRequest).order;
+    OrderPtr restingSelfSell = engine.submit(restingSelfSellRequest).order;
+
+    SubmitResult result = engine.submit(incomingSelfBuyRequest);
+
+    OrderPtr incomingSelfBuy = result.order;
+    EXPECT_EQ(result.reason, RejectionReason::None);
+    EXPECT_EQ(incomingSelfBuy->getStatus(), OrderStatus::Executed);
+    EXPECT_EQ(incomingSelfBuy->getQty(), static_cast<Quantity>(0));
+    EXPECT_FALSE(orderBook.doesOrderExist(incomingSelfBuyID));
+    EXPECT_EQ(restingOtherSell->getStatus(), OrderStatus::Executed);
+    EXPECT_EQ(restingOtherSell->getQty(), static_cast<Quantity>(0));
+    EXPECT_FALSE(orderBook.doesOrderExist(restingOtherSellID));
+    EXPECT_EQ(restingSelfSell->getStatus(), OrderStatus::Pending);
+    EXPECT_EQ(restingSelfSell->getQty(), static_cast<Quantity>(10));
+    EXPECT_TRUE(orderBook.doesOrderExist(restingSelfSellID));
+}
+
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_SellFullyFillsAgainstOtherBuyBeforeReachingSelfBuy_LeavesSelfBuyUntouched) {
+    OwnerID sameOwnerID = 1;
+    OwnerID otherOwnerID = 2;
+    OrderID restingOtherBuyID = 1;
+    OrderID restingSelfBuyID = 2;
+    OrderID incomingSelfSellID = 3;
+    NewOrderRequest restingOtherBuyRequest = newOrderRequestHelper(restingOtherBuyID, otherOwnerID, 100, 10, Side::Buy, OrderType::Limit, 1000);
+    NewOrderRequest restingSelfBuyRequest = newOrderRequestHelper(restingSelfBuyID, sameOwnerID, 100, 10, Side::Buy, OrderType::Limit, 1001);
+    NewOrderRequest incomingSelfSellRequest = newOrderRequestHelper(incomingSelfSellID, sameOwnerID, 100, 10, Side::Sell, OrderType::Limit, 1002);
+    OrderPtr restingOtherBuy = engine.submit(restingOtherBuyRequest).order;
+    OrderPtr restingSelfBuy = engine.submit(restingSelfBuyRequest).order;
+
+    SubmitResult result = engine.submit(incomingSelfSellRequest);
+
+    OrderPtr incomingSelfSell = result.order;
+    EXPECT_EQ(result.reason, RejectionReason::None);
+    EXPECT_EQ(incomingSelfSell->getStatus(), OrderStatus::Executed);
+    EXPECT_EQ(incomingSelfSell->getQty(), static_cast<Quantity>(0));
+    EXPECT_FALSE(orderBook.doesOrderExist(incomingSelfSellID));
+    EXPECT_EQ(restingOtherBuy->getStatus(), OrderStatus::Executed);
+    EXPECT_EQ(restingOtherBuy->getQty(), static_cast<Quantity>(0));
+    EXPECT_FALSE(orderBook.doesOrderExist(restingOtherBuyID));
+    EXPECT_EQ(restingSelfBuy->getStatus(), OrderStatus::Pending);
+    EXPECT_EQ(restingSelfBuy->getQty(), static_cast<Quantity>(10));
+    EXPECT_TRUE(orderBook.doesOrderExist(restingSelfBuyID));
+}
+
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_BuyPartlyFillsAgainstOtherSellThenReachesSelfSell_CancelsBothAndStopsIncoming) {
+    OwnerID sameOwnerID = 1;
+    OwnerID otherOwnerID = 2;
+    OrderID restingOtherSellID = 1;
+    OrderID restingSelfSellID = 2;
+    OrderID incomingSelfBuyID = 3;
+    NewOrderRequest restingOtherSellRequest = newOrderRequestHelper(restingOtherSellID, otherOwnerID, 100, 5, Side::Sell, OrderType::Limit, 1000);
+    NewOrderRequest restingSelfSellRequest = newOrderRequestHelper(restingSelfSellID, sameOwnerID, 100, 10, Side::Sell, OrderType::Limit, 1001);
+    NewOrderRequest incomingSelfBuyRequest = newOrderRequestHelper(incomingSelfBuyID, sameOwnerID, 100, 10, Side::Buy, OrderType::Limit, 1002);
+    OrderPtr restingOtherSell = engine.submit(restingOtherSellRequest).order;
+    OrderPtr restingSelfSell = engine.submit(restingSelfSellRequest).order;
+
+    SubmitResult result = engine.submit(incomingSelfBuyRequest);
+
+    OrderPtr incomingSelfBuy = result.order;
+    EXPECT_EQ(result.reason, RejectionReason::SelfTradePrevention);
+    EXPECT_EQ(incomingSelfBuy->getStatus(), OrderStatus::CancelledAfterPartialExecution);
+    EXPECT_EQ(incomingSelfBuy->getQty(), static_cast<Quantity>(5));
+    EXPECT_FALSE(orderBook.doesOrderExist(incomingSelfBuyID));
+    EXPECT_EQ(restingOtherSell->getStatus(), OrderStatus::Executed);
+    EXPECT_EQ(restingOtherSell->getQty(), static_cast<Quantity>(0));
+    EXPECT_FALSE(orderBook.doesOrderExist(restingOtherSellID));
+    EXPECT_EQ(restingSelfSell->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(restingSelfSell->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(restingSelfSellID));
+}
+
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_SellPartlyFillsAgainstOtherBuyThenReachesSelfBuy_CancelsBothAndStopsIncoming) {
+    OwnerID sameOwnerID = 1;
+    OwnerID otherOwnerID = 2;
+    OrderID restingOtherBuyID = 1;
+    OrderID restingSelfBuyID = 2;
+    OrderID incomingSelfSellID = 3;
+    NewOrderRequest restingOtherBuyRequest = newOrderRequestHelper(restingOtherBuyID, otherOwnerID, 100, 5, Side::Buy, OrderType::Limit, 1000);
+    NewOrderRequest restingSelfBuyRequest = newOrderRequestHelper(restingSelfBuyID, sameOwnerID, 100, 10, Side::Buy, OrderType::Limit, 1001);
+    NewOrderRequest incomingSelfSellRequest = newOrderRequestHelper(incomingSelfSellID, sameOwnerID, 100, 10, Side::Sell, OrderType::Limit, 1002);
+    OrderPtr restingOtherBuy = engine.submit(restingOtherBuyRequest).order;
+    OrderPtr restingSelfBuy = engine.submit(restingSelfBuyRequest).order;
+
+    SubmitResult result = engine.submit(incomingSelfSellRequest);
+
+    OrderPtr incomingSelfSell = result.order;
+    EXPECT_EQ(result.reason, RejectionReason::SelfTradePrevention);
+    EXPECT_EQ(incomingSelfSell->getStatus(), OrderStatus::CancelledAfterPartialExecution);
+    EXPECT_EQ(incomingSelfSell->getQty(), static_cast<Quantity>(5));
+    EXPECT_FALSE(orderBook.doesOrderExist(incomingSelfSellID));
+    EXPECT_EQ(restingOtherBuy->getStatus(), OrderStatus::Executed);
+    EXPECT_EQ(restingOtherBuy->getQty(), static_cast<Quantity>(0));
+    EXPECT_FALSE(orderBook.doesOrderExist(restingOtherBuyID));
+    EXPECT_EQ(restingSelfBuy->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(restingSelfBuy->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(restingSelfBuyID));
+}
+
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_BuyReachesTwoRestingSelfSells_CancelsFirstAndLeavesSecondUntouched) {
+    OwnerID sameOwnerID = 1;
+    OrderID firstRestingSelfSellID = 1;
+    OrderID secondRestingSelfSellID = 2;
+    OrderID incomingSelfBuyID = 3;
+    NewOrderRequest firstRestingSelfSellRequest = newOrderRequestHelper(firstRestingSelfSellID, sameOwnerID, 100, 10, Side::Sell, OrderType::Limit, 1000);
+    NewOrderRequest secondRestingSelfSellRequest = newOrderRequestHelper(secondRestingSelfSellID, sameOwnerID, 100, 10, Side::Sell, OrderType::Limit, 1001);
+    NewOrderRequest incomingSelfBuyRequest = newOrderRequestHelper(incomingSelfBuyID, sameOwnerID, 100, 10, Side::Buy, OrderType::Limit, 1002);
+    OrderPtr firstRestingSelfSell = engine.submit(firstRestingSelfSellRequest).order;
+    OrderPtr secondRestingSelfSell = engine.submit(secondRestingSelfSellRequest).order;
+
+    SubmitResult result = engine.submit(incomingSelfBuyRequest);
+
+    OrderPtr incomingSelfBuy = result.order;
+    EXPECT_EQ(result.reason, RejectionReason::SelfTradePrevention);
+    EXPECT_EQ(incomingSelfBuy->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(incomingSelfBuy->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(incomingSelfBuyID));
+    EXPECT_EQ(firstRestingSelfSell->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(firstRestingSelfSell->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(firstRestingSelfSellID));
+    EXPECT_EQ(secondRestingSelfSell->getStatus(), OrderStatus::Pending);
+    EXPECT_EQ(secondRestingSelfSell->getQty(), static_cast<Quantity>(10));
+    EXPECT_TRUE(orderBook.doesOrderExist(secondRestingSelfSellID));
+}
+
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_SellReachesTwoRestingSelfBuys_CancelsFirstAndLeavesSecondUntouched) {
+    OwnerID sameOwnerID = 1;
+    OrderID firstRestingSelfBuyID = 1;
+    OrderID secondRestingSelfBuyID = 2;
+    OrderID incomingSelfSellID = 3;
+    NewOrderRequest firstRestingSelfBuyRequest = newOrderRequestHelper(firstRestingSelfBuyID, sameOwnerID, 100, 10, Side::Buy, OrderType::Limit, 1000);
+    NewOrderRequest secondRestingSelfBuyRequest = newOrderRequestHelper(secondRestingSelfBuyID, sameOwnerID, 100, 10, Side::Buy, OrderType::Limit, 1001);
+    NewOrderRequest incomingSelfSellRequest = newOrderRequestHelper(incomingSelfSellID, sameOwnerID, 100, 10, Side::Sell, OrderType::Limit, 1002);
+    OrderPtr firstRestingSelfBuy = engine.submit(firstRestingSelfBuyRequest).order;
+    OrderPtr secondRestingSelfBuy = engine.submit(secondRestingSelfBuyRequest).order;
+
+    SubmitResult result = engine.submit(incomingSelfSellRequest);
+
+    OrderPtr incomingSelfSell = result.order;
+    EXPECT_EQ(result.reason, RejectionReason::SelfTradePrevention);
+    EXPECT_EQ(incomingSelfSell->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(incomingSelfSell->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(incomingSelfSellID));
+    EXPECT_EQ(firstRestingSelfBuy->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(firstRestingSelfBuy->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(firstRestingSelfBuyID));
+    EXPECT_EQ(secondRestingSelfBuy->getStatus(), OrderStatus::Pending);
+    EXPECT_EQ(secondRestingSelfBuy->getQty(), static_cast<Quantity>(10));
+    EXPECT_TRUE(orderBook.doesOrderExist(secondRestingSelfBuyID));
+}
+
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_BuyReachesSelfSellQueuedBeforeOtherSell_CancelsBothAndLeavesOtherSellUntouched) {
+    OwnerID sameOwnerID = 1;
+    OwnerID otherOwnerID = 2;
+    OrderID restingSelfSellID = 1;
+    OrderID restingOtherSellID = 2;
+    OrderID incomingSelfBuyID = 3;
+    NewOrderRequest restingSelfSellRequest = newOrderRequestHelper(restingSelfSellID, sameOwnerID, 100, 10, Side::Sell, OrderType::Limit, 1000);
+    NewOrderRequest restingOtherSellRequest = newOrderRequestHelper(restingOtherSellID, otherOwnerID, 100, 10, Side::Sell, OrderType::Limit, 1001);
+    NewOrderRequest incomingSelfBuyRequest = newOrderRequestHelper(incomingSelfBuyID, sameOwnerID, 100, 10, Side::Buy, OrderType::Limit, 1002);
+    OrderPtr restingSelfSell = engine.submit(restingSelfSellRequest).order;
+    OrderPtr restingOtherSell = engine.submit(restingOtherSellRequest).order;
+
+    SubmitResult result = engine.submit(incomingSelfBuyRequest);
+
+    OrderPtr incomingSelfBuy = result.order;
+    EXPECT_EQ(result.reason, RejectionReason::SelfTradePrevention);
+    EXPECT_EQ(incomingSelfBuy->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(incomingSelfBuy->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(incomingSelfBuyID));
+    EXPECT_EQ(restingSelfSell->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(restingSelfSell->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(restingSelfSellID));
+    EXPECT_EQ(restingOtherSell->getStatus(), OrderStatus::Pending);
+    EXPECT_EQ(restingOtherSell->getQty(), static_cast<Quantity>(10));
+    EXPECT_TRUE(orderBook.doesOrderExist(restingOtherSellID));
+}
+
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_SellReachesSelfBuyQueuedBeforeOtherBuy_CancelsBothAndLeavesOtherBuyUntouched) {
+    OwnerID sameOwnerID = 1;
+    OwnerID otherOwnerID = 2;
+    OrderID restingSelfBuyID = 1;
+    OrderID restingOtherBuyID = 2;
+    OrderID incomingSelfSellID = 3;
+    NewOrderRequest restingSelfBuyRequest = newOrderRequestHelper(restingSelfBuyID, sameOwnerID, 100, 10, Side::Buy, OrderType::Limit, 1000);
+    NewOrderRequest restingOtherBuyRequest = newOrderRequestHelper(restingOtherBuyID, otherOwnerID, 100, 10, Side::Buy, OrderType::Limit, 1001);
+    NewOrderRequest incomingSelfSellRequest = newOrderRequestHelper(incomingSelfSellID, sameOwnerID, 100, 10, Side::Sell, OrderType::Limit, 1002);
+    OrderPtr restingSelfBuy = engine.submit(restingSelfBuyRequest).order;
+    OrderPtr restingOtherBuy = engine.submit(restingOtherBuyRequest).order;
+
+    SubmitResult result = engine.submit(incomingSelfSellRequest);
+
+    OrderPtr incomingSelfSell = result.order;
+    EXPECT_EQ(result.reason, RejectionReason::SelfTradePrevention);
+    EXPECT_EQ(incomingSelfSell->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(incomingSelfSell->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(incomingSelfSellID));
+    EXPECT_EQ(restingSelfBuy->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(restingSelfBuy->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(restingSelfBuyID));
+    EXPECT_EQ(restingOtherBuy->getStatus(), OrderStatus::Pending);
+    EXPECT_EQ(restingOtherBuy->getQty(), static_cast<Quantity>(10));
+    EXPECT_TRUE(orderBook.doesOrderExist(restingOtherBuyID));
+}
+
+// =====================================================================
+// Limit order self-trade across price levels
+// =====================================================================
+
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_BuyReachesSelfSellAtBetterPriceBeforeOtherSell_CancelsBothAndLeavesOtherSellUntouched) {
+    OwnerID sameOwnerID = 1;
+    OwnerID otherOwnerID = 2;
+    OrderID restingSelfSellID = 1;
+    OrderID restingOtherSellID = 2;
+    OrderID incomingSelfBuyID = 3;
+    NewOrderRequest restingSelfSellRequest = newOrderRequestHelper(restingSelfSellID, sameOwnerID, 100, 10, Side::Sell, OrderType::Limit, 1000);
+    NewOrderRequest restingOtherSellRequest = newOrderRequestHelper(restingOtherSellID, otherOwnerID, 101, 10, Side::Sell, OrderType::Limit, 1001);
+    NewOrderRequest incomingSelfBuyRequest = newOrderRequestHelper(incomingSelfBuyID, sameOwnerID, 101, 10, Side::Buy, OrderType::Limit, 1002);
+    OrderPtr restingSelfSell = engine.submit(restingSelfSellRequest).order;
+    OrderPtr restingOtherSell = engine.submit(restingOtherSellRequest).order;
+
+    SubmitResult result = engine.submit(incomingSelfBuyRequest);
+
+    OrderPtr incomingSelfBuy = result.order;
+    EXPECT_EQ(result.reason, RejectionReason::SelfTradePrevention);
+    EXPECT_EQ(incomingSelfBuy->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(incomingSelfBuy->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(incomingSelfBuyID));
+    EXPECT_EQ(restingSelfSell->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(restingSelfSell->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(restingSelfSellID));
+    EXPECT_EQ(restingOtherSell->getStatus(), OrderStatus::Pending);
+    EXPECT_EQ(restingOtherSell->getQty(), static_cast<Quantity>(10));
+    EXPECT_TRUE(orderBook.doesOrderExist(restingOtherSellID));
+}
+
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_SellReachesSelfBuyAtBetterPriceBeforeOtherBuy_CancelsBothAndLeavesOtherBuyUntouched) {
+    OwnerID sameOwnerID = 1;
+    OwnerID otherOwnerID = 2;
+    OrderID restingSelfBuyID = 1;
+    OrderID restingOtherBuyID = 2;
+    OrderID incomingSelfSellID = 3;
+    NewOrderRequest restingSelfBuyRequest = newOrderRequestHelper(restingSelfBuyID, sameOwnerID, 100, 10, Side::Buy, OrderType::Limit, 1000);
+    NewOrderRequest restingOtherBuyRequest = newOrderRequestHelper(restingOtherBuyID, otherOwnerID, 99, 10, Side::Buy, OrderType::Limit, 1001);
+    NewOrderRequest incomingSelfSellRequest = newOrderRequestHelper(incomingSelfSellID, sameOwnerID, 99, 10, Side::Sell, OrderType::Limit, 1002);
+    OrderPtr restingSelfBuy = engine.submit(restingSelfBuyRequest).order;
+    OrderPtr restingOtherBuy = engine.submit(restingOtherBuyRequest).order;
+
+    SubmitResult result = engine.submit(incomingSelfSellRequest);
+
+    OrderPtr incomingSelfSell = result.order;
+    EXPECT_EQ(result.reason, RejectionReason::SelfTradePrevention);
+    EXPECT_EQ(incomingSelfSell->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(incomingSelfSell->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(incomingSelfSellID));
+    EXPECT_EQ(restingSelfBuy->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(restingSelfBuy->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(restingSelfBuyID));
+    EXPECT_EQ(restingOtherBuy->getStatus(), OrderStatus::Pending);
+    EXPECT_EQ(restingOtherBuy->getQty(), static_cast<Quantity>(10));
+    EXPECT_TRUE(orderBook.doesOrderExist(restingOtherBuyID));
+}
+
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_BuyPricedBelowSelfSell_FillsOtherSellAndRestsRemainder) {
+    OwnerID sameOwnerID = 1;
+    OwnerID otherOwnerID = 2;
+    OrderID restingOtherSellID = 1;
+    OrderID restingSelfSellID = 2;
+    OrderID incomingSelfBuyID = 3;
+    NewOrderRequest restingOtherSellRequest = newOrderRequestHelper(restingOtherSellID, otherOwnerID, 100, 10, Side::Sell, OrderType::Limit, 1000);
+    NewOrderRequest restingSelfSellRequest = newOrderRequestHelper(restingSelfSellID, sameOwnerID, 101, 10, Side::Sell, OrderType::Limit, 1001);
+    NewOrderRequest incomingSelfBuyRequest = newOrderRequestHelper(incomingSelfBuyID, sameOwnerID, 100, 15, Side::Buy, OrderType::Limit, 1002);
+    OrderPtr restingOtherSell = engine.submit(restingOtherSellRequest).order;
+    OrderPtr restingSelfSell = engine.submit(restingSelfSellRequest).order;
+
+    SubmitResult result = engine.submit(incomingSelfBuyRequest);
+
+    OrderPtr incomingSelfBuy = result.order;
+    EXPECT_EQ(result.reason, RejectionReason::None);
+    EXPECT_EQ(incomingSelfBuy->getStatus(), OrderStatus::PartiallyExecuted);
+    EXPECT_EQ(incomingSelfBuy->getQty(), static_cast<Quantity>(5));
+    EXPECT_TRUE(orderBook.doesOrderExist(incomingSelfBuyID));
+    EXPECT_EQ(restingOtherSell->getStatus(), OrderStatus::Executed);
+    EXPECT_EQ(restingOtherSell->getQty(), static_cast<Quantity>(0));
+    EXPECT_FALSE(orderBook.doesOrderExist(restingOtherSellID));
+    EXPECT_EQ(restingSelfSell->getStatus(), OrderStatus::Pending);
+    EXPECT_EQ(restingSelfSell->getQty(), static_cast<Quantity>(10));
+    EXPECT_TRUE(orderBook.doesOrderExist(restingSelfSellID));
+}
+
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_SellPricedAboveSelfBuy_FillsOtherBuyAndRestsRemainder) {
+    OwnerID sameOwnerID = 1;
+    OwnerID otherOwnerID = 2;
+    OrderID restingOtherBuyID = 1;
+    OrderID restingSelfBuyID = 2;
+    OrderID incomingSelfSellID = 3;
+    NewOrderRequest restingOtherBuyRequest = newOrderRequestHelper(restingOtherBuyID, otherOwnerID, 100, 10, Side::Buy, OrderType::Limit, 1000);
+    NewOrderRequest restingSelfBuyRequest = newOrderRequestHelper(restingSelfBuyID, sameOwnerID, 99, 10, Side::Buy, OrderType::Limit, 1001);
+    NewOrderRequest incomingSelfSellRequest = newOrderRequestHelper(incomingSelfSellID, sameOwnerID, 100, 15, Side::Sell, OrderType::Limit, 1002);
+    OrderPtr restingOtherBuy = engine.submit(restingOtherBuyRequest).order;
+    OrderPtr restingSelfBuy = engine.submit(restingSelfBuyRequest).order;
+
+    SubmitResult result = engine.submit(incomingSelfSellRequest);
+
+    OrderPtr incomingSelfSell = result.order;
+    EXPECT_EQ(result.reason, RejectionReason::None);
+    EXPECT_EQ(incomingSelfSell->getStatus(), OrderStatus::PartiallyExecuted);
+    EXPECT_EQ(incomingSelfSell->getQty(), static_cast<Quantity>(5));
+    EXPECT_TRUE(orderBook.doesOrderExist(incomingSelfSellID));
+    EXPECT_EQ(restingOtherBuy->getStatus(), OrderStatus::Executed);
+    EXPECT_EQ(restingOtherBuy->getQty(), static_cast<Quantity>(0));
+    EXPECT_FALSE(orderBook.doesOrderExist(restingOtherBuyID));
+    EXPECT_EQ(restingSelfBuy->getStatus(), OrderStatus::Pending);
+    EXPECT_EQ(restingSelfBuy->getQty(), static_cast<Quantity>(10));
+    EXPECT_TRUE(orderBook.doesOrderExist(restingSelfBuyID));
+}
+
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_BuyFillsOtherSellAtBetterPriceThenReachesSelfSell_CancelsSelfSellAndStopsIncoming) {
+    OwnerID sameOwnerID = 1;
+    OwnerID otherOwnerID = 2;
+    OrderID restingOtherSellID = 1;
+    OrderID restingSelfSellID = 2;
+    OrderID incomingSelfBuyID = 3;
+    NewOrderRequest restingOtherSellRequest = newOrderRequestHelper(restingOtherSellID, otherOwnerID, 100, 10, Side::Sell, OrderType::Limit, 1000);
+    NewOrderRequest restingSelfSellRequest = newOrderRequestHelper(restingSelfSellID, sameOwnerID, 101, 10, Side::Sell, OrderType::Limit, 1001);
+    NewOrderRequest incomingSelfBuyRequest = newOrderRequestHelper(incomingSelfBuyID, sameOwnerID, 101, 15, Side::Buy, OrderType::Limit, 1002);
+    OrderPtr restingOtherSell = engine.submit(restingOtherSellRequest).order;
+    OrderPtr restingSelfSell = engine.submit(restingSelfSellRequest).order;
+
+    SubmitResult result = engine.submit(incomingSelfBuyRequest);
+
+    OrderPtr incomingSelfBuy = result.order;
+    EXPECT_EQ(result.reason, RejectionReason::SelfTradePrevention);
+    EXPECT_EQ(incomingSelfBuy->getStatus(), OrderStatus::CancelledAfterPartialExecution);
+    EXPECT_EQ(incomingSelfBuy->getQty(), static_cast<Quantity>(5));
+    EXPECT_FALSE(orderBook.doesOrderExist(incomingSelfBuyID));
+    EXPECT_EQ(restingOtherSell->getStatus(), OrderStatus::Executed);
+    EXPECT_EQ(restingOtherSell->getQty(), static_cast<Quantity>(0));
+    EXPECT_FALSE(orderBook.doesOrderExist(restingOtherSellID));
+    EXPECT_EQ(restingSelfSell->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(restingSelfSell->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(restingSelfSellID));
+}
+
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_SellFillsOtherBuyAtBetterPriceThenReachesSelfBuy_CancelsSelfBuyAndStopsIncoming) {
+    OwnerID sameOwnerID = 1;
+    OwnerID otherOwnerID = 2;
+    OrderID restingOtherBuyID = 1;
+    OrderID restingSelfBuyID = 2;
+    OrderID incomingSelfSellID = 3;
+    NewOrderRequest restingOtherBuyRequest = newOrderRequestHelper(restingOtherBuyID, otherOwnerID, 100, 10, Side::Buy, OrderType::Limit, 1000);
+    NewOrderRequest restingSelfBuyRequest = newOrderRequestHelper(restingSelfBuyID, sameOwnerID, 99, 10, Side::Buy, OrderType::Limit, 1001);
+    NewOrderRequest incomingSelfSellRequest = newOrderRequestHelper(incomingSelfSellID, sameOwnerID, 99, 15, Side::Sell, OrderType::Limit, 1002);
+    OrderPtr restingOtherBuy = engine.submit(restingOtherBuyRequest).order;
+    OrderPtr restingSelfBuy = engine.submit(restingSelfBuyRequest).order;
+
+    SubmitResult result = engine.submit(incomingSelfSellRequest);
+
+    OrderPtr incomingSelfSell = result.order;
+    EXPECT_EQ(result.reason, RejectionReason::SelfTradePrevention);
+    EXPECT_EQ(incomingSelfSell->getStatus(), OrderStatus::CancelledAfterPartialExecution);
+    EXPECT_EQ(incomingSelfSell->getQty(), static_cast<Quantity>(5));
+    EXPECT_FALSE(orderBook.doesOrderExist(incomingSelfSellID));
+    EXPECT_EQ(restingOtherBuy->getStatus(), OrderStatus::Executed);
+    EXPECT_EQ(restingOtherBuy->getQty(), static_cast<Quantity>(0));
+    EXPECT_FALSE(orderBook.doesOrderExist(restingOtherBuyID));
+    EXPECT_EQ(restingSelfBuy->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(restingSelfBuy->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(restingSelfBuyID));
+}
+
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_BuyReachesSelfSellsAtTwoLevels_CancelsOnlyTheBetterPricedSelfSell) {
+    OwnerID sameOwnerID = 1;
+    OrderID betterRestingSelfSellID = 1;
+    OrderID worseRestingSelfSellID = 2;
+    OrderID incomingSelfBuyID = 3;
+    NewOrderRequest betterRestingSelfSellRequest = newOrderRequestHelper(betterRestingSelfSellID, sameOwnerID, 100, 10, Side::Sell, OrderType::Limit, 1000);
+    NewOrderRequest worseRestingSelfSellRequest = newOrderRequestHelper(worseRestingSelfSellID, sameOwnerID, 101, 10, Side::Sell, OrderType::Limit, 1001);
+    NewOrderRequest incomingSelfBuyRequest = newOrderRequestHelper(incomingSelfBuyID, sameOwnerID, 101, 20, Side::Buy, OrderType::Limit, 1002);
+    OrderPtr betterRestingSelfSell = engine.submit(betterRestingSelfSellRequest).order;
+    OrderPtr worseRestingSelfSell = engine.submit(worseRestingSelfSellRequest).order;
+
+    SubmitResult result = engine.submit(incomingSelfBuyRequest);
+
+    OrderPtr incomingSelfBuy = result.order;
+    EXPECT_EQ(result.reason, RejectionReason::SelfTradePrevention);
+    EXPECT_EQ(incomingSelfBuy->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(incomingSelfBuy->getQty(), static_cast<Quantity>(20));
+    EXPECT_FALSE(orderBook.doesOrderExist(incomingSelfBuyID));
+    EXPECT_EQ(betterRestingSelfSell->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(betterRestingSelfSell->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(betterRestingSelfSellID));
+    EXPECT_EQ(worseRestingSelfSell->getStatus(), OrderStatus::Pending);
+    EXPECT_EQ(worseRestingSelfSell->getQty(), static_cast<Quantity>(10));
+    EXPECT_TRUE(orderBook.doesOrderExist(worseRestingSelfSellID));
+}
+
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_SellReachesSelfBuysAtTwoLevels_CancelsOnlyTheBetterPricedSelfBuy) {
+    OwnerID sameOwnerID = 1;
+    OrderID betterRestingSelfBuyID = 1;
+    OrderID worseRestingSelfBuyID = 2;
+    OrderID incomingSelfSellID = 3;
+    NewOrderRequest betterRestingSelfBuyRequest = newOrderRequestHelper(betterRestingSelfBuyID, sameOwnerID, 100, 10, Side::Buy, OrderType::Limit, 1000);
+    NewOrderRequest worseRestingSelfBuyRequest = newOrderRequestHelper(worseRestingSelfBuyID, sameOwnerID, 99, 10, Side::Buy, OrderType::Limit, 1001);
+    NewOrderRequest incomingSelfSellRequest = newOrderRequestHelper(incomingSelfSellID, sameOwnerID, 99, 20, Side::Sell, OrderType::Limit, 1002);
+    OrderPtr betterRestingSelfBuy = engine.submit(betterRestingSelfBuyRequest).order;
+    OrderPtr worseRestingSelfBuy = engine.submit(worseRestingSelfBuyRequest).order;
+
+    SubmitResult result = engine.submit(incomingSelfSellRequest);
+
+    OrderPtr incomingSelfSell = result.order;
+    EXPECT_EQ(result.reason, RejectionReason::SelfTradePrevention);
+    EXPECT_EQ(incomingSelfSell->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(incomingSelfSell->getQty(), static_cast<Quantity>(20));
+    EXPECT_FALSE(orderBook.doesOrderExist(incomingSelfSellID));
+    EXPECT_EQ(betterRestingSelfBuy->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(betterRestingSelfBuy->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(betterRestingSelfBuyID));
+    EXPECT_EQ(worseRestingSelfBuy->getStatus(), OrderStatus::Pending);
+    EXPECT_EQ(worseRestingSelfBuy->getQty(), static_cast<Quantity>(10));
+    EXPECT_TRUE(orderBook.doesOrderExist(worseRestingSelfBuyID));
+}
+
+// =====================================================================
+// Market order self-trade
+// =====================================================================
+
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_MarketBuyAgainstRestingSelfSell_CancelsBothOrders) {
+    OwnerID sameOwnerID = 1;
+    OrderID restingSelfSellID = 1;
+    OrderID incomingSelfBuyID = 2;
+    NewOrderRequest restingSelfSellRequest = newOrderRequestHelper(restingSelfSellID, sameOwnerID, 100, 10, Side::Sell, OrderType::Limit, 1000);
+    NewOrderRequest incomingSelfBuyRequest = newOrderRequestHelper(incomingSelfBuyID, sameOwnerID, 0, 10, Side::Buy, OrderType::Market, 1001);
+    OrderPtr restingSelfSell = engine.submit(restingSelfSellRequest).order;
+
+    SubmitResult result = engine.submit(incomingSelfBuyRequest);
+
+    OrderPtr incomingSelfBuy = result.order;
+    EXPECT_EQ(result.reason, RejectionReason::SelfTradePrevention);
+    EXPECT_EQ(incomingSelfBuy->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(incomingSelfBuy->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(incomingSelfBuyID));
+    EXPECT_EQ(restingSelfSell->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(restingSelfSell->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(restingSelfSellID));
+}
+
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_MarketSellAgainstRestingSelfBuy_CancelsBothOrders) {
+    OwnerID sameOwnerID = 1;
+    OrderID restingSelfBuyID = 1;
+    OrderID incomingSelfSellID = 2;
+    NewOrderRequest restingSelfBuyRequest = newOrderRequestHelper(restingSelfBuyID, sameOwnerID, 100, 10, Side::Buy, OrderType::Limit, 1000);
+    NewOrderRequest incomingSelfSellRequest = newOrderRequestHelper(incomingSelfSellID, sameOwnerID, 0, 10, Side::Sell, OrderType::Market, 1001);
+    OrderPtr restingSelfBuy = engine.submit(restingSelfBuyRequest).order;
+
+    SubmitResult result = engine.submit(incomingSelfSellRequest);
+
+    OrderPtr incomingSelfSell = result.order;
+    EXPECT_EQ(result.reason, RejectionReason::SelfTradePrevention);
+    EXPECT_EQ(incomingSelfSell->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(incomingSelfSell->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(incomingSelfSellID));
+    EXPECT_EQ(restingSelfBuy->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(restingSelfBuy->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(restingSelfBuyID));
+}
+
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_MarketBuyFullyFillsAgainstOtherSellBeforeReachingSelfSell_LeavesSelfSellUntouched) {
+    OwnerID sameOwnerID = 1;
+    OwnerID otherOwnerID = 2;
+    OrderID restingOtherSellID = 1;
+    OrderID restingSelfSellID = 2;
+    OrderID incomingSelfBuyID = 3;
+    NewOrderRequest restingOtherSellRequest = newOrderRequestHelper(restingOtherSellID, otherOwnerID, 100, 10, Side::Sell, OrderType::Limit, 1000);
+    NewOrderRequest restingSelfSellRequest = newOrderRequestHelper(restingSelfSellID, sameOwnerID, 100, 10, Side::Sell, OrderType::Limit, 1001);
+    NewOrderRequest incomingSelfBuyRequest = newOrderRequestHelper(incomingSelfBuyID, sameOwnerID, 0, 10, Side::Buy, OrderType::Market, 1002);
+    OrderPtr restingOtherSell = engine.submit(restingOtherSellRequest).order;
+    OrderPtr restingSelfSell = engine.submit(restingSelfSellRequest).order;
+
+    SubmitResult result = engine.submit(incomingSelfBuyRequest);
+
+    OrderPtr incomingSelfBuy = result.order;
+    EXPECT_EQ(result.reason, RejectionReason::None);
+    EXPECT_EQ(incomingSelfBuy->getStatus(), OrderStatus::Executed);
+    EXPECT_EQ(incomingSelfBuy->getQty(), static_cast<Quantity>(0));
+    EXPECT_FALSE(orderBook.doesOrderExist(incomingSelfBuyID));
+    EXPECT_EQ(restingOtherSell->getStatus(), OrderStatus::Executed);
+    EXPECT_EQ(restingOtherSell->getQty(), static_cast<Quantity>(0));
+    EXPECT_FALSE(orderBook.doesOrderExist(restingOtherSellID));
+    EXPECT_EQ(restingSelfSell->getStatus(), OrderStatus::Pending);
+    EXPECT_EQ(restingSelfSell->getQty(), static_cast<Quantity>(10));
+    EXPECT_TRUE(orderBook.doesOrderExist(restingSelfSellID));
+}
+
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_MarketSellFullyFillsAgainstOtherBuyBeforeReachingSelfBuy_LeavesSelfBuyUntouched) {
+    OwnerID sameOwnerID = 1;
+    OwnerID otherOwnerID = 2;
+    OrderID restingOtherBuyID = 1;
+    OrderID restingSelfBuyID = 2;
+    OrderID incomingSelfSellID = 3;
+    NewOrderRequest restingOtherBuyRequest = newOrderRequestHelper(restingOtherBuyID, otherOwnerID, 100, 10, Side::Buy, OrderType::Limit, 1000);
+    NewOrderRequest restingSelfBuyRequest = newOrderRequestHelper(restingSelfBuyID, sameOwnerID, 100, 10, Side::Buy, OrderType::Limit, 1001);
+    NewOrderRequest incomingSelfSellRequest = newOrderRequestHelper(incomingSelfSellID, sameOwnerID, 0, 10, Side::Sell, OrderType::Market, 1002);
+    OrderPtr restingOtherBuy = engine.submit(restingOtherBuyRequest).order;
+    OrderPtr restingSelfBuy = engine.submit(restingSelfBuyRequest).order;
+
+    SubmitResult result = engine.submit(incomingSelfSellRequest);
+
+    OrderPtr incomingSelfSell = result.order;
+    EXPECT_EQ(result.reason, RejectionReason::None);
+    EXPECT_EQ(incomingSelfSell->getStatus(), OrderStatus::Executed);
+    EXPECT_EQ(incomingSelfSell->getQty(), static_cast<Quantity>(0));
+    EXPECT_FALSE(orderBook.doesOrderExist(incomingSelfSellID));
+    EXPECT_EQ(restingOtherBuy->getStatus(), OrderStatus::Executed);
+    EXPECT_EQ(restingOtherBuy->getQty(), static_cast<Quantity>(0));
+    EXPECT_FALSE(orderBook.doesOrderExist(restingOtherBuyID));
+    EXPECT_EQ(restingSelfBuy->getStatus(), OrderStatus::Pending);
+    EXPECT_EQ(restingSelfBuy->getQty(), static_cast<Quantity>(10));
+    EXPECT_TRUE(orderBook.doesOrderExist(restingSelfBuyID));
+}
+
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_MarketBuyPartlyFillsAgainstOtherSellThenReachesSelfSell_CancelsBothAndStopsIncoming) {
+    OwnerID sameOwnerID = 1;
+    OwnerID otherOwnerID = 2;
+    OrderID restingOtherSellID = 1;
+    OrderID restingSelfSellID = 2;
+    OrderID incomingSelfBuyID = 3;
+    NewOrderRequest restingOtherSellRequest = newOrderRequestHelper(restingOtherSellID, otherOwnerID, 100, 5, Side::Sell, OrderType::Limit, 1000);
+    NewOrderRequest restingSelfSellRequest = newOrderRequestHelper(restingSelfSellID, sameOwnerID, 100, 10, Side::Sell, OrderType::Limit, 1001);
+    NewOrderRequest incomingSelfBuyRequest = newOrderRequestHelper(incomingSelfBuyID, sameOwnerID, 0, 10, Side::Buy, OrderType::Market, 1002);
+    OrderPtr restingOtherSell = engine.submit(restingOtherSellRequest).order;
+    OrderPtr restingSelfSell = engine.submit(restingSelfSellRequest).order;
+
+    SubmitResult result = engine.submit(incomingSelfBuyRequest);
+
+    OrderPtr incomingSelfBuy = result.order;
+    EXPECT_EQ(result.reason, RejectionReason::SelfTradePrevention);
+    EXPECT_EQ(incomingSelfBuy->getStatus(), OrderStatus::CancelledAfterPartialExecution);
+    EXPECT_EQ(incomingSelfBuy->getQty(), static_cast<Quantity>(5));
+    EXPECT_FALSE(orderBook.doesOrderExist(incomingSelfBuyID));
+    EXPECT_EQ(restingOtherSell->getStatus(), OrderStatus::Executed);
+    EXPECT_EQ(restingOtherSell->getQty(), static_cast<Quantity>(0));
+    EXPECT_FALSE(orderBook.doesOrderExist(restingOtherSellID));
+    EXPECT_EQ(restingSelfSell->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(restingSelfSell->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(restingSelfSellID));
+}
+
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_MarketSellPartlyFillsAgainstOtherBuyThenReachesSelfBuy_CancelsBothAndStopsIncoming) {
+    OwnerID sameOwnerID = 1;
+    OwnerID otherOwnerID = 2;
+    OrderID restingOtherBuyID = 1;
+    OrderID restingSelfBuyID = 2;
+    OrderID incomingSelfSellID = 3;
+    NewOrderRequest restingOtherBuyRequest = newOrderRequestHelper(restingOtherBuyID, otherOwnerID, 100, 5, Side::Buy, OrderType::Limit, 1000);
+    NewOrderRequest restingSelfBuyRequest = newOrderRequestHelper(restingSelfBuyID, sameOwnerID, 100, 10, Side::Buy, OrderType::Limit, 1001);
+    NewOrderRequest incomingSelfSellRequest = newOrderRequestHelper(incomingSelfSellID, sameOwnerID, 0, 10, Side::Sell, OrderType::Market, 1002);
+    OrderPtr restingOtherBuy = engine.submit(restingOtherBuyRequest).order;
+    OrderPtr restingSelfBuy = engine.submit(restingSelfBuyRequest).order;
+
+    SubmitResult result = engine.submit(incomingSelfSellRequest);
+
+    OrderPtr incomingSelfSell = result.order;
+    EXPECT_EQ(result.reason, RejectionReason::SelfTradePrevention);
+    EXPECT_EQ(incomingSelfSell->getStatus(), OrderStatus::CancelledAfterPartialExecution);
+    EXPECT_EQ(incomingSelfSell->getQty(), static_cast<Quantity>(5));
+    EXPECT_FALSE(orderBook.doesOrderExist(incomingSelfSellID));
+    EXPECT_EQ(restingOtherBuy->getStatus(), OrderStatus::Executed);
+    EXPECT_EQ(restingOtherBuy->getQty(), static_cast<Quantity>(0));
+    EXPECT_FALSE(orderBook.doesOrderExist(restingOtherBuyID));
+    EXPECT_EQ(restingSelfBuy->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(restingSelfBuy->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(restingSelfBuyID));
+}
+
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_MarketBuyReachesTwoRestingSelfSells_CancelsFirstAndLeavesSecondUntouched) {
+    OwnerID sameOwnerID = 1;
+    OrderID firstRestingSelfSellID = 1;
+    OrderID secondRestingSelfSellID = 2;
+    OrderID incomingSelfBuyID = 3;
+    NewOrderRequest firstRestingSelfSellRequest = newOrderRequestHelper(firstRestingSelfSellID, sameOwnerID, 100, 10, Side::Sell, OrderType::Limit, 1000);
+    NewOrderRequest secondRestingSelfSellRequest = newOrderRequestHelper(secondRestingSelfSellID, sameOwnerID, 100, 10, Side::Sell, OrderType::Limit, 1001);
+    NewOrderRequest incomingSelfBuyRequest = newOrderRequestHelper(incomingSelfBuyID, sameOwnerID, 0, 10, Side::Buy, OrderType::Market, 1002);
+    OrderPtr firstRestingSelfSell = engine.submit(firstRestingSelfSellRequest).order;
+    OrderPtr secondRestingSelfSell = engine.submit(secondRestingSelfSellRequest).order;
+
+    SubmitResult result = engine.submit(incomingSelfBuyRequest);
+
+    OrderPtr incomingSelfBuy = result.order;
+    EXPECT_EQ(result.reason, RejectionReason::SelfTradePrevention);
+    EXPECT_EQ(incomingSelfBuy->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(incomingSelfBuy->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(incomingSelfBuyID));
+    EXPECT_EQ(firstRestingSelfSell->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(firstRestingSelfSell->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(firstRestingSelfSellID));
+    EXPECT_EQ(secondRestingSelfSell->getStatus(), OrderStatus::Pending);
+    EXPECT_EQ(secondRestingSelfSell->getQty(), static_cast<Quantity>(10));
+    EXPECT_TRUE(orderBook.doesOrderExist(secondRestingSelfSellID));
+}
+
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_MarketSellReachesTwoRestingSelfBuys_CancelsFirstAndLeavesSecondUntouched) {
+    OwnerID sameOwnerID = 1;
+    OrderID firstRestingSelfBuyID = 1;
+    OrderID secondRestingSelfBuyID = 2;
+    OrderID incomingSelfSellID = 3;
+    NewOrderRequest firstRestingSelfBuyRequest = newOrderRequestHelper(firstRestingSelfBuyID, sameOwnerID, 100, 10, Side::Buy, OrderType::Limit, 1000);
+    NewOrderRequest secondRestingSelfBuyRequest = newOrderRequestHelper(secondRestingSelfBuyID, sameOwnerID, 100, 10, Side::Buy, OrderType::Limit, 1001);
+    NewOrderRequest incomingSelfSellRequest = newOrderRequestHelper(incomingSelfSellID, sameOwnerID, 0, 10, Side::Sell, OrderType::Market, 1002);
+    OrderPtr firstRestingSelfBuy = engine.submit(firstRestingSelfBuyRequest).order;
+    OrderPtr secondRestingSelfBuy = engine.submit(secondRestingSelfBuyRequest).order;
+
+    SubmitResult result = engine.submit(incomingSelfSellRequest);
+
+    OrderPtr incomingSelfSell = result.order;
+    EXPECT_EQ(result.reason, RejectionReason::SelfTradePrevention);
+    EXPECT_EQ(incomingSelfSell->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(incomingSelfSell->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(incomingSelfSellID));
+    EXPECT_EQ(firstRestingSelfBuy->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(firstRestingSelfBuy->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(firstRestingSelfBuyID));
+    EXPECT_EQ(secondRestingSelfBuy->getStatus(), OrderStatus::Pending);
+    EXPECT_EQ(secondRestingSelfBuy->getQty(), static_cast<Quantity>(10));
+    EXPECT_TRUE(orderBook.doesOrderExist(secondRestingSelfBuyID));
+}
+
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_MarketBuyReachesSelfSellQueuedBeforeOtherSell_CancelsBothAndLeavesOtherSellUntouched) {
+    OwnerID sameOwnerID = 1;
+    OwnerID otherOwnerID = 2;
+    OrderID restingSelfSellID = 1;
+    OrderID restingOtherSellID = 2;
+    OrderID incomingSelfBuyID = 3;
+    NewOrderRequest restingSelfSellRequest = newOrderRequestHelper(restingSelfSellID, sameOwnerID, 100, 10, Side::Sell, OrderType::Limit, 1000);
+    NewOrderRequest restingOtherSellRequest = newOrderRequestHelper(restingOtherSellID, otherOwnerID, 100, 10, Side::Sell, OrderType::Limit, 1001);
+    NewOrderRequest incomingSelfBuyRequest = newOrderRequestHelper(incomingSelfBuyID, sameOwnerID, 0, 10, Side::Buy, OrderType::Market, 1002);
+    OrderPtr restingSelfSell = engine.submit(restingSelfSellRequest).order;
+    OrderPtr restingOtherSell = engine.submit(restingOtherSellRequest).order;
+
+    SubmitResult result = engine.submit(incomingSelfBuyRequest);
+
+    OrderPtr incomingSelfBuy = result.order;
+    EXPECT_EQ(result.reason, RejectionReason::SelfTradePrevention);
+    EXPECT_EQ(incomingSelfBuy->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(incomingSelfBuy->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(incomingSelfBuyID));
+    EXPECT_EQ(restingSelfSell->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(restingSelfSell->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(restingSelfSellID));
+    EXPECT_EQ(restingOtherSell->getStatus(), OrderStatus::Pending);
+    EXPECT_EQ(restingOtherSell->getQty(), static_cast<Quantity>(10));
+    EXPECT_TRUE(orderBook.doesOrderExist(restingOtherSellID));
+}
+
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_MarketSellReachesSelfBuyQueuedBeforeOtherBuy_CancelsBothAndLeavesOtherBuyUntouched) {
+    OwnerID sameOwnerID = 1;
+    OwnerID otherOwnerID = 2;
+    OrderID restingSelfBuyID = 1;
+    OrderID restingOtherBuyID = 2;
+    OrderID incomingSelfSellID = 3;
+    NewOrderRequest restingSelfBuyRequest = newOrderRequestHelper(restingSelfBuyID, sameOwnerID, 100, 10, Side::Buy, OrderType::Limit, 1000);
+    NewOrderRequest restingOtherBuyRequest = newOrderRequestHelper(restingOtherBuyID, otherOwnerID, 100, 10, Side::Buy, OrderType::Limit, 1001);
+    NewOrderRequest incomingSelfSellRequest = newOrderRequestHelper(incomingSelfSellID, sameOwnerID, 0, 10, Side::Sell, OrderType::Market, 1002);
+    OrderPtr restingSelfBuy = engine.submit(restingSelfBuyRequest).order;
+    OrderPtr restingOtherBuy = engine.submit(restingOtherBuyRequest).order;
+
+    SubmitResult result = engine.submit(incomingSelfSellRequest);
+
+    OrderPtr incomingSelfSell = result.order;
+    EXPECT_EQ(result.reason, RejectionReason::SelfTradePrevention);
+    EXPECT_EQ(incomingSelfSell->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(incomingSelfSell->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(incomingSelfSellID));
+    EXPECT_EQ(restingSelfBuy->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(restingSelfBuy->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(restingSelfBuyID));
+    EXPECT_EQ(restingOtherBuy->getStatus(), OrderStatus::Pending);
+    EXPECT_EQ(restingOtherBuy->getQty(), static_cast<Quantity>(10));
+    EXPECT_TRUE(orderBook.doesOrderExist(restingOtherBuyID));
+}
+
+// =====================================================================
+// Market order self-trade across price levels
+// =====================================================================
+
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_MarketBuyReachesSelfSellAtBetterPriceBeforeOtherSell_CancelsBothAndLeavesOtherSellUntouched) {
+    OwnerID sameOwnerID = 1;
+    OwnerID otherOwnerID = 2;
+    OrderID restingSelfSellID = 1;
+    OrderID restingOtherSellID = 2;
+    OrderID incomingSelfBuyID = 3;
+    NewOrderRequest restingSelfSellRequest = newOrderRequestHelper(restingSelfSellID, sameOwnerID, 100, 10, Side::Sell, OrderType::Limit, 1000);
+    NewOrderRequest restingOtherSellRequest = newOrderRequestHelper(restingOtherSellID, otherOwnerID, 101, 10, Side::Sell, OrderType::Limit, 1001);
+    NewOrderRequest incomingSelfBuyRequest = newOrderRequestHelper(incomingSelfBuyID, sameOwnerID, 0, 10, Side::Buy, OrderType::Market, 1002);
+    OrderPtr restingSelfSell = engine.submit(restingSelfSellRequest).order;
+    OrderPtr restingOtherSell = engine.submit(restingOtherSellRequest).order;
+
+    SubmitResult result = engine.submit(incomingSelfBuyRequest);
+
+    OrderPtr incomingSelfBuy = result.order;
+    EXPECT_EQ(result.reason, RejectionReason::SelfTradePrevention);
+    EXPECT_EQ(incomingSelfBuy->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(incomingSelfBuy->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(incomingSelfBuyID));
+    EXPECT_EQ(restingSelfSell->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(restingSelfSell->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(restingSelfSellID));
+    EXPECT_EQ(restingOtherSell->getStatus(), OrderStatus::Pending);
+    EXPECT_EQ(restingOtherSell->getQty(), static_cast<Quantity>(10));
+    EXPECT_TRUE(orderBook.doesOrderExist(restingOtherSellID));
+}
+
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_MarketSellReachesSelfBuyAtBetterPriceBeforeOtherBuy_CancelsBothAndLeavesOtherBuyUntouched) {
+    OwnerID sameOwnerID = 1;
+    OwnerID otherOwnerID = 2;
+    OrderID restingSelfBuyID = 1;
+    OrderID restingOtherBuyID = 2;
+    OrderID incomingSelfSellID = 3;
+    NewOrderRequest restingSelfBuyRequest = newOrderRequestHelper(restingSelfBuyID, sameOwnerID, 100, 10, Side::Buy, OrderType::Limit, 1000);
+    NewOrderRequest restingOtherBuyRequest = newOrderRequestHelper(restingOtherBuyID, otherOwnerID, 99, 10, Side::Buy, OrderType::Limit, 1001);
+    NewOrderRequest incomingSelfSellRequest = newOrderRequestHelper(incomingSelfSellID, sameOwnerID, 0, 10, Side::Sell, OrderType::Market, 1002);
+    OrderPtr restingSelfBuy = engine.submit(restingSelfBuyRequest).order;
+    OrderPtr restingOtherBuy = engine.submit(restingOtherBuyRequest).order;
+
+    SubmitResult result = engine.submit(incomingSelfSellRequest);
+
+    OrderPtr incomingSelfSell = result.order;
+    EXPECT_EQ(result.reason, RejectionReason::SelfTradePrevention);
+    EXPECT_EQ(incomingSelfSell->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(incomingSelfSell->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(incomingSelfSellID));
+    EXPECT_EQ(restingSelfBuy->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(restingSelfBuy->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(restingSelfBuyID));
+    EXPECT_EQ(restingOtherBuy->getStatus(), OrderStatus::Pending);
+    EXPECT_EQ(restingOtherBuy->getQty(), static_cast<Quantity>(10));
+    EXPECT_TRUE(orderBook.doesOrderExist(restingOtherBuyID));
+}
+
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_MarketBuyFillsOtherSellAtBetterPriceThenReachesSelfSell_CancelsSelfSellAndStopsIncoming) {
+    OwnerID sameOwnerID = 1;
+    OwnerID otherOwnerID = 2;
+    OrderID restingOtherSellID = 1;
+    OrderID restingSelfSellID = 2;
+    OrderID incomingSelfBuyID = 3;
+    NewOrderRequest restingOtherSellRequest = newOrderRequestHelper(restingOtherSellID, otherOwnerID, 100, 10, Side::Sell, OrderType::Limit, 1000);
+    NewOrderRequest restingSelfSellRequest = newOrderRequestHelper(restingSelfSellID, sameOwnerID, 101, 10, Side::Sell, OrderType::Limit, 1001);
+    NewOrderRequest incomingSelfBuyRequest = newOrderRequestHelper(incomingSelfBuyID, sameOwnerID, 0, 15, Side::Buy, OrderType::Market, 1002);
+    OrderPtr restingOtherSell = engine.submit(restingOtherSellRequest).order;
+    OrderPtr restingSelfSell = engine.submit(restingSelfSellRequest).order;
+
+    SubmitResult result = engine.submit(incomingSelfBuyRequest);
+
+    OrderPtr incomingSelfBuy = result.order;
+    EXPECT_EQ(result.reason, RejectionReason::SelfTradePrevention);
+    EXPECT_EQ(incomingSelfBuy->getStatus(), OrderStatus::CancelledAfterPartialExecution);
+    EXPECT_EQ(incomingSelfBuy->getQty(), static_cast<Quantity>(5));
+    EXPECT_FALSE(orderBook.doesOrderExist(incomingSelfBuyID));
+    EXPECT_EQ(restingOtherSell->getStatus(), OrderStatus::Executed);
+    EXPECT_EQ(restingOtherSell->getQty(), static_cast<Quantity>(0));
+    EXPECT_FALSE(orderBook.doesOrderExist(restingOtherSellID));
+    EXPECT_EQ(restingSelfSell->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(restingSelfSell->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(restingSelfSellID));
+}
+
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_MarketSellFillsOtherBuyAtBetterPriceThenReachesSelfBuy_CancelsSelfBuyAndStopsIncoming) {
+    OwnerID sameOwnerID = 1;
+    OwnerID otherOwnerID = 2;
+    OrderID restingOtherBuyID = 1;
+    OrderID restingSelfBuyID = 2;
+    OrderID incomingSelfSellID = 3;
+    NewOrderRequest restingOtherBuyRequest = newOrderRequestHelper(restingOtherBuyID, otherOwnerID, 100, 10, Side::Buy, OrderType::Limit, 1000);
+    NewOrderRequest restingSelfBuyRequest = newOrderRequestHelper(restingSelfBuyID, sameOwnerID, 99, 10, Side::Buy, OrderType::Limit, 1001);
+    NewOrderRequest incomingSelfSellRequest = newOrderRequestHelper(incomingSelfSellID, sameOwnerID, 0, 15, Side::Sell, OrderType::Market, 1002);
+    OrderPtr restingOtherBuy = engine.submit(restingOtherBuyRequest).order;
+    OrderPtr restingSelfBuy = engine.submit(restingSelfBuyRequest).order;
+
+    SubmitResult result = engine.submit(incomingSelfSellRequest);
+
+    OrderPtr incomingSelfSell = result.order;
+    EXPECT_EQ(result.reason, RejectionReason::SelfTradePrevention);
+    EXPECT_EQ(incomingSelfSell->getStatus(), OrderStatus::CancelledAfterPartialExecution);
+    EXPECT_EQ(incomingSelfSell->getQty(), static_cast<Quantity>(5));
+    EXPECT_FALSE(orderBook.doesOrderExist(incomingSelfSellID));
+    EXPECT_EQ(restingOtherBuy->getStatus(), OrderStatus::Executed);
+    EXPECT_EQ(restingOtherBuy->getQty(), static_cast<Quantity>(0));
+    EXPECT_FALSE(orderBook.doesOrderExist(restingOtherBuyID));
+    EXPECT_EQ(restingSelfBuy->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(restingSelfBuy->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(restingSelfBuyID));
+}
+
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_MarketBuyReachesSelfSellsAtTwoLevels_CancelsOnlyTheBetterPricedSelfSell) {
+    OwnerID sameOwnerID = 1;
+    OrderID betterRestingSelfSellID = 1;
+    OrderID worseRestingSelfSellID = 2;
+    OrderID incomingSelfBuyID = 3;
+    NewOrderRequest betterRestingSelfSellRequest = newOrderRequestHelper(betterRestingSelfSellID, sameOwnerID, 100, 10, Side::Sell, OrderType::Limit, 1000);
+    NewOrderRequest worseRestingSelfSellRequest = newOrderRequestHelper(worseRestingSelfSellID, sameOwnerID, 101, 10, Side::Sell, OrderType::Limit, 1001);
+    NewOrderRequest incomingSelfBuyRequest = newOrderRequestHelper(incomingSelfBuyID, sameOwnerID, 0, 20, Side::Buy, OrderType::Market, 1002);
+    OrderPtr betterRestingSelfSell = engine.submit(betterRestingSelfSellRequest).order;
+    OrderPtr worseRestingSelfSell = engine.submit(worseRestingSelfSellRequest).order;
+
+    SubmitResult result = engine.submit(incomingSelfBuyRequest);
+
+    OrderPtr incomingSelfBuy = result.order;
+    EXPECT_EQ(result.reason, RejectionReason::SelfTradePrevention);
+    EXPECT_EQ(incomingSelfBuy->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(incomingSelfBuy->getQty(), static_cast<Quantity>(20));
+    EXPECT_FALSE(orderBook.doesOrderExist(incomingSelfBuyID));
+    EXPECT_EQ(betterRestingSelfSell->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(betterRestingSelfSell->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(betterRestingSelfSellID));
+    EXPECT_EQ(worseRestingSelfSell->getStatus(), OrderStatus::Pending);
+    EXPECT_EQ(worseRestingSelfSell->getQty(), static_cast<Quantity>(10));
+    EXPECT_TRUE(orderBook.doesOrderExist(worseRestingSelfSellID));
+}
+
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_MarketSellReachesSelfBuysAtTwoLevels_CancelsOnlyTheBetterPricedSelfBuy) {
+    OwnerID sameOwnerID = 1;
+    OrderID betterRestingSelfBuyID = 1;
+    OrderID worseRestingSelfBuyID = 2;
+    OrderID incomingSelfSellID = 3;
+    NewOrderRequest betterRestingSelfBuyRequest = newOrderRequestHelper(betterRestingSelfBuyID, sameOwnerID, 100, 10, Side::Buy, OrderType::Limit, 1000);
+    NewOrderRequest worseRestingSelfBuyRequest = newOrderRequestHelper(worseRestingSelfBuyID, sameOwnerID, 99, 10, Side::Buy, OrderType::Limit, 1001);
+    NewOrderRequest incomingSelfSellRequest = newOrderRequestHelper(incomingSelfSellID, sameOwnerID, 0, 20, Side::Sell, OrderType::Market, 1002);
+    OrderPtr betterRestingSelfBuy = engine.submit(betterRestingSelfBuyRequest).order;
+    OrderPtr worseRestingSelfBuy = engine.submit(worseRestingSelfBuyRequest).order;
+
+    SubmitResult result = engine.submit(incomingSelfSellRequest);
+
+    OrderPtr incomingSelfSell = result.order;
+    EXPECT_EQ(result.reason, RejectionReason::SelfTradePrevention);
+    EXPECT_EQ(incomingSelfSell->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(incomingSelfSell->getQty(), static_cast<Quantity>(20));
+    EXPECT_FALSE(orderBook.doesOrderExist(incomingSelfSellID));
+    EXPECT_EQ(betterRestingSelfBuy->getStatus(), OrderStatus::Cancelled);
+    EXPECT_EQ(betterRestingSelfBuy->getQty(), static_cast<Quantity>(10));
+    EXPECT_FALSE(orderBook.doesOrderExist(betterRestingSelfBuyID));
+    EXPECT_EQ(worseRestingSelfBuy->getStatus(), OrderStatus::Pending);
+    EXPECT_EQ(worseRestingSelfBuy->getQty(), static_cast<Quantity>(10));
+    EXPECT_TRUE(orderBook.doesOrderExist(worseRestingSelfBuyID));
+}
+
+// =====================================================================
+// Book counters after a self-trade
+// =====================================================================
+
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_BuyAgainstRestingSelfSell_CancelCountStaysZero) {
+    OwnerID sameOwnerID = 1;
+    NewOrderRequest restingSelfSellRequest = newOrderRequestHelper(1, sameOwnerID, 100, 10, Side::Sell, OrderType::Limit, 1000);
+    NewOrderRequest incomingSelfBuyRequest = newOrderRequestHelper(2, sameOwnerID, 100, 10, Side::Buy, OrderType::Limit, 1001);
+    engine.submit(restingSelfSellRequest);
+
+    engine.submit(incomingSelfBuyRequest);
+
+    EXPECT_EQ(orderBook.getOrderCancellationCount(), static_cast<Count>(0));
+}
+
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_SellAgainstRestingSelfBuy_CancelCountStaysZero) {
+    OwnerID sameOwnerID = 1;
+    NewOrderRequest restingSelfBuyRequest = newOrderRequestHelper(1, sameOwnerID, 100, 10, Side::Buy, OrderType::Limit, 1000);
+    NewOrderRequest incomingSelfSellRequest = newOrderRequestHelper(2, sameOwnerID, 100, 10, Side::Sell, OrderType::Limit, 1001);
+    engine.submit(restingSelfBuyRequest);
+
+    engine.submit(incomingSelfSellRequest);
+
+    EXPECT_EQ(orderBook.getOrderCancellationCount(), static_cast<Count>(0));
+}
+
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_BuyPartlyFillsAgainstOtherSellThenReachesSelfSell_CountsOnlyTheFillWithTheOtherSell) {
+    OwnerID sameOwnerID = 1;
+    OwnerID otherOwnerID = 2;
+    NewOrderRequest restingOtherSellRequest = newOrderRequestHelper(1, otherOwnerID, 100, 5, Side::Sell, OrderType::Limit, 1000);
+    NewOrderRequest restingSelfSellRequest = newOrderRequestHelper(2, sameOwnerID, 100, 10, Side::Sell, OrderType::Limit, 1001);
+    NewOrderRequest incomingSelfBuyRequest = newOrderRequestHelper(3, sameOwnerID, 100, 10, Side::Buy, OrderType::Limit, 1002);
+    engine.submit(restingOtherSellRequest);
+    engine.submit(restingSelfSellRequest);
+
+    engine.submit(incomingSelfBuyRequest);
+
+    EXPECT_EQ(orderBook.getTradeExecutionCount(), static_cast<Count>(1));
+    EXPECT_EQ(orderBook.getTotalVolumeTraded(), static_cast<AggregateQuantity>(5));
+}
+
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_SellPartlyFillsAgainstOtherBuyThenReachesSelfBuy_CountsOnlyTheFillWithTheOtherBuy) {
+    OwnerID sameOwnerID = 1;
+    OwnerID otherOwnerID = 2;
+    NewOrderRequest restingOtherBuyRequest = newOrderRequestHelper(1, otherOwnerID, 100, 5, Side::Buy, OrderType::Limit, 1000);
+    NewOrderRequest restingSelfBuyRequest = newOrderRequestHelper(2, sameOwnerID, 100, 10, Side::Buy, OrderType::Limit, 1001);
+    NewOrderRequest incomingSelfSellRequest = newOrderRequestHelper(3, sameOwnerID, 100, 10, Side::Sell, OrderType::Limit, 1002);
+    engine.submit(restingOtherBuyRequest);
+    engine.submit(restingSelfBuyRequest);
+
+    engine.submit(incomingSelfSellRequest);
+
+    EXPECT_EQ(orderBook.getTradeExecutionCount(), static_cast<Count>(1));
+    EXPECT_EQ(orderBook.getTotalVolumeTraded(), static_cast<AggregateQuantity>(5));
+}
+
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_MarketBuyAgainstRestingSelfSell_CancelCountStaysZero) {
+    OwnerID sameOwnerID = 1;
+    NewOrderRequest restingSelfSellRequest = newOrderRequestHelper(1, sameOwnerID, 100, 10, Side::Sell, OrderType::Limit, 1000);
+    NewOrderRequest incomingSelfBuyRequest = newOrderRequestHelper(2, sameOwnerID, 0, 10, Side::Buy, OrderType::Market, 1001);
+    engine.submit(restingSelfSellRequest);
+
+    engine.submit(incomingSelfBuyRequest);
+
+    EXPECT_EQ(orderBook.getOrderCancellationCount(), static_cast<Count>(0));
+}
+
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_MarketSellAgainstRestingSelfBuy_CancelCountStaysZero) {
+    OwnerID sameOwnerID = 1;
+    NewOrderRequest restingSelfBuyRequest = newOrderRequestHelper(1, sameOwnerID, 100, 10, Side::Buy, OrderType::Limit, 1000);
+    NewOrderRequest incomingSelfSellRequest = newOrderRequestHelper(2, sameOwnerID, 0, 10, Side::Sell, OrderType::Market, 1001);
+    engine.submit(restingSelfBuyRequest);
+
+    engine.submit(incomingSelfSellRequest);
+
+    EXPECT_EQ(orderBook.getOrderCancellationCount(), static_cast<Count>(0));
+}
+
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_MarketBuyPartlyFillsAgainstOtherSellThenReachesSelfSell_CountsOnlyTheFillWithTheOtherSell) {
+    OwnerID sameOwnerID = 1;
+    OwnerID otherOwnerID = 2;
+    NewOrderRequest restingOtherSellRequest = newOrderRequestHelper(1, otherOwnerID, 100, 5, Side::Sell, OrderType::Limit, 1000);
+    NewOrderRequest restingSelfSellRequest = newOrderRequestHelper(2, sameOwnerID, 100, 10, Side::Sell, OrderType::Limit, 1001);
+    NewOrderRequest incomingSelfBuyRequest = newOrderRequestHelper(3, sameOwnerID, 0, 10, Side::Buy, OrderType::Market, 1002);
+    engine.submit(restingOtherSellRequest);
+    engine.submit(restingSelfSellRequest);
+
+    engine.submit(incomingSelfBuyRequest);
+
+    EXPECT_EQ(orderBook.getTradeExecutionCount(), static_cast<Count>(1));
+    EXPECT_EQ(orderBook.getTotalVolumeTraded(), static_cast<AggregateQuantity>(5));
+}
+
+TEST_F(MatchingEngineCancelBothSTPTest, Submit_MarketSellPartlyFillsAgainstOtherBuyThenReachesSelfBuy_CountsOnlyTheFillWithTheOtherBuy) {
+    OwnerID sameOwnerID = 1;
+    OwnerID otherOwnerID = 2;
+    NewOrderRequest restingOtherBuyRequest = newOrderRequestHelper(1, otherOwnerID, 100, 5, Side::Buy, OrderType::Limit, 1000);
+    NewOrderRequest restingSelfBuyRequest = newOrderRequestHelper(2, sameOwnerID, 100, 10, Side::Buy, OrderType::Limit, 1001);
+    NewOrderRequest incomingSelfSellRequest = newOrderRequestHelper(3, sameOwnerID, 0, 10, Side::Sell, OrderType::Market, 1002);
+    engine.submit(restingOtherBuyRequest);
+    engine.submit(restingSelfBuyRequest);
+
+    engine.submit(incomingSelfSellRequest);
+
+    EXPECT_EQ(orderBook.getTradeExecutionCount(), static_cast<Count>(1));
+    EXPECT_EQ(orderBook.getTotalVolumeTraded(), static_cast<AggregateQuantity>(5));
 }
